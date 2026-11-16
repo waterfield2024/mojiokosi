@@ -329,6 +329,7 @@ git pull --ff-only
 - **文脈校正に失敗する**：Ollamaの起動と `ollama pull qwen2.5:7b` の完了を確認します。
 - **YouTubeを取得できない**：公開状態やサイト側の変更による場合があります。アクセス権のあるローカル動画でも試せます。
 - **Windowsが部品をブロックする**：GitHubから取得したソースでも、依存するPython拡張やFFmpegなどはWindowsの検査対象です。GitHubに置けば自動的に許可されるわけではありません。このセットアップはSmart App Control、Defender、証明書ストア、実行ポリシー、ファイルのブロック状態を変更しません。拒否されたファイル名を確認し、管理されたPCでは管理者へ相談してください。
+- **Whisperで `torchaudio/lib/_torchaudio.pyd` の読み込みエラーが出る**：アプリを更新して再起動してください。Whisper専用の認識処理では、不要なTorchAudio・SentencePieceを読み込まず、PyTorch・NumPy・tokenizersで処理します。ファイルとリアルタイムの両方に適用されます。Graniteや音声分離など、その部品を必要とする別の処理の読み込み方法は変えません。
 
 ログは `.cache/jobs` にあります。ログや画像を公開するときは、音声・字幕・個人のパスが含まれていないか確認してください。
 

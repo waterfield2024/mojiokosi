@@ -12,6 +12,18 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 def emit(**value):print(json.dumps(value,ensure_ascii=False),flush=True)
 
 
+def whisper_classes():
+    # Only used in the dedicated Whisper worker / setup-check process. Whisper
+    # receives decoded PCM and uses NumPy/PyTorch features and a tokenizers BPE.
+    # Transformers must not load optional native codecs or SentencePiece here:
+    # their DLLs may be blocked by Windows even while Whisper itself can run.
+    # Other model workers (e.g. Granite / speech separation) keep their imports.
+    sys.modules.setdefault('torchaudio', None)
+    sys.modules.setdefault('sentencepiece', None)
+    from transformers import WhisperForConditionalGeneration, WhisperProcessor
+    return WhisperForConditionalGeneration, WhisperProcessor
+
+
 def timed_result(decoded,duration,language):
     rows=[]
     for part in decoded.get('offsets',[]):
@@ -30,7 +42,7 @@ def serve(folder,device):
     if device == 'mps': os.environ['PYTORCH_ENABLE_MPS_FALLBACK'] = '1'
     import numpy as np
     import torch
-    from transformers import WhisperForConditionalGeneration,WhisperProcessor
+    WhisperForConditionalGeneration,WhisperProcessor = whisper_classes()
     if device == 'mps' and not torch.backends.mps.is_available():
         raise RuntimeError('Metalを利用できません。CPUで再試行します。')
     torch.set_num_threads(min(8,max(1,int(os.environ.get('WHISPER_BACKGROUND_THREADS', (os.cpu_count() or 4)//2)))))
