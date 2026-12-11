@@ -119,6 +119,71 @@ def check_dictionary_files(app, root, folder):
         app.update_correction_controls()
 
 
+def check_file_segmentation(app, root, folder):
+    from file_segmentation import load_settings, save_settings, preferences
+    from file_segmentation_ui import FileSegmentationControls
+    from tkinter import ttk
+    original = (app.mode.get(), app.source.get(), app.file_segmentation_settings(), root.geometry())
+    original_live = (app.live_chunk.get(), app.live_pause.get(), app.live_max_utterance.get())
+    source = folder / 'boundary-fixture.wav'
+    source.write_bytes(b'fixture')
+    try:
+        app.file_pause.set('1.5')
+        app.file_limit.set('30')
+        root.update()
+        assert app.file_pause_combo.winfo_ismapped() and not app.file_interval_combo.winfo_ismapped()
+        app.file_segmentation.set('秒数で区切る')
+        app.file_interval.set('3')
+        root.update()
+        expected = preferences({'mode': 'timed', 'interval_seconds': 3, 'pause_seconds': 1.5, 'max_utterance_seconds': 30})
+        assert load_settings() == expected
+        assert app.file_interval_combo.winfo_ismapped() and not app.file_pause_combo.winfo_ismapped()
+        app.mode.set('file')
+        app.source.set(str(source))
+        with patch.object(app, 'launch_worker') as launch:
+            app.start_button.invoke()
+            assert launch.call_args.args[0]['file_segmentation'] == expected
+            app.compare_button.invoke()
+            app.comparison_window.start()
+            assert launch.call_args.args[0]['file_segmentation'] == expected
+            app.comparison_window.destroy()
+        assert original_live == (app.live_chunk.get(), app.live_pause.get(), app.live_max_utterance.get())
+        harness = FileSegmentationControls()
+        harness.proc = None
+        holder = ttk.Frame(root)
+        harness.build_file_segmentation(holder)
+        assert harness.file_segmentation_settings() == expected
+        holder.destroy()
+        app.proc = object()
+        app.update_file_segmentation_controls()
+        assert app.file_segmentation_combo.instate(['disabled'])
+        app.proc = None
+        app.update_file_segmentation_controls()
+        assert app.file_segmentation_combo.instate(['readonly'])
+        for mode in ('dark', 'light'):
+            app.theme_controller.set_mode(mode)
+            for boundary in ('秒数で区切る', '話の切れ目で区切る'):
+                app.file_segmentation.set(boundary)
+                root.geometry('900x800')
+                root.update()
+                for widget in (app.file_segmentation_combo, app.file_interval_combo if boundary == '秒数で区切る' else app.file_limit_combo,
+                               app.start_button, app.cancel_button, app.compare_button, app.live_button):
+                    assert widget.winfo_ismapped()
+                    assert widget.winfo_rootx() + widget.winfo_width() <= root.winfo_rootx() + root.winfo_width()
+                assert app.table.winfo_height() >= 65, app.table.winfo_height()
+    finally:
+        app.proc = None
+        app.mode.set(original[0])
+        app.source.set(original[1])
+        app.file_segmentation.set('話の切れ目で区切る' if original[2]['mode'] == 'utterance' else '秒数で区切る')
+        app.file_interval.set(str(original[2]['interval_seconds']))
+        app.file_pause.set(f"{original[2]['pause_seconds']:.1f}")
+        app.file_limit.set(str(original[2]['max_utterance_seconds']))
+        save_settings(original[2])
+        root.geometry(original[3])
+        root.update()
+
+
 def main():
     with tempfile.TemporaryDirectory(prefix='whisper-library-') as temp:
         os.environ['WHISPER_USER_DATA_DIR'] = str(Path(temp) / 'UserData')
@@ -167,6 +232,7 @@ def main():
 
         try:
             check_dictionary_files(app, root, Path(temp))
+            check_file_segmentation(app, root, Path(temp))
             root.update()
             saved, appearance = app.open_button, app.appearance_combo
             assert saved.winfo_ismapped() and saved.master is appearance.master, (root.state(), root.geometry(), saved.winfo_geometry())

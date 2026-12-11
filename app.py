@@ -43,6 +43,7 @@ from context_ui import ContextControls
 from realtime_ui import RealtimeControls
 from history_ui import HistoryControls
 from comparison_ui import ComparisonControls
+from file_segmentation_ui import FileSegmentationControls
 from context_ai import ensure_segment_ids
 from speakers import normalize_names
 from asr import COMPUTE_OPTIONS, load_compute, save_compute
@@ -53,7 +54,7 @@ from recognition_models import FILE_MODELS as MODEL_OPTIONS,model_hint
 LANG_OPTIONS = {"日本語": "ja", "自動判定": "auto", "英語": "en"}
 
 
-class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextControls, RealtimeControls, ComparisonControls, HistoryControls):
+class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextControls, RealtimeControls, ComparisonControls, HistoryControls, FileSegmentationControls):
     def __init__(self, root):
         from user_data import initialize
         initialize()
@@ -169,6 +170,7 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         self.model_message = tk.StringVar(value=model_hint(MODEL_OPTIONS[self.model.get()]))
         self.model_combo.bind("<<ComboboxSelected>>",lambda event:self.model_message.set(model_hint(MODEL_OPTIONS[self.model.get()])))
         ttk.Label(source_box,textvariable=self.model_message,style="Sub.TLabel",wraplength=800).pack(anchor="w")
+        self.build_file_segmentation(source_box)
         controls = ttk.Frame(outer, style="App.TFrame")
         controls.grid(row=2, column=0, sticky="ew", pady=(10, 0))
         transcription_controls = ttk.Frame(controls, style="App.TFrame")
@@ -388,6 +390,7 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         self.update_context_controls()
         self.update_live_controls()
         self.update_comparison_controls()
+        self.update_file_segmentation_controls()
 
     def start(self):
         if self.proc:
@@ -404,6 +407,7 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
                 raise ValueError("話題・専門用語は1000文字以内で入力してください。")
             req = {"source": source, "mode": self.mode.get(), "model": MODEL_OPTIONS[self.model.get()],
                    "language": LANG_OPTIONS[self.language.get()], "prompt": prompt,
+                   "file_segmentation": self.file_segmentation_settings(),
                    "diarize": True, "num_speakers": self.speaker_count(),
                    "correction_rules": self.automatic_correction_rules(),
                    "context_correct": self.context_auto_apply.get()}

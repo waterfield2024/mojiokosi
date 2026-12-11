@@ -63,6 +63,9 @@ def _validate(folder, original_root, *, allow_local_sources=False):
         data = _json(path)
         if not isinstance(data, dict): raise ValueError(f'設定の形式が正しくありません：{name}')
         if name == 'corrections.json': normalize_settings(data)
+        elif name == 'file_transcription_settings.json':
+            from file_segmentation import preferences
+            preferences(data)
         elif name == 'recording_settings.json':
             from recording_settings import settings_for
             if data.get('version') not in (1, 2, 3, 4, 5, 6): raise ValueError('録画設定のバージョンを確認してください。')

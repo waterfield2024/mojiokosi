@@ -344,6 +344,8 @@ def run_job(request_path):
     if request.get("operation") == "context":
         return run_context_job(request, job)
     correction_rules = normalize_rules(request.get("correction_rules", []))
+    from file_segmentation import preferences as file_preferences
+    file_settings = file_preferences(request['file_segmentation']) if 'file_segmentation' in request else None
     model_name = request.get("model", "small")
     if model_name not in ALLOWED_MODELS:
         raise ValueError("認識モデルの指定が不正です。")
@@ -377,7 +379,7 @@ def run_job(request_path):
     started = time.monotonic()
     result = transcribe(wav, model_name, language, request.get("prompt", "").strip(),
                         job, MODELS, request.get("compute", "auto"),
-                        lambda text: emit("status", text=text))
+                        lambda text: emit("status", text=text), **({'file_segmentation': file_settings} if file_settings is not None else {}))
     segments = result["segments"]
     device_name = result["device"]
     safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:65] or "transcript"
@@ -391,6 +393,8 @@ def run_job(request_path):
     }
     if result.get("timestamp_method"):
         saved["timestamp_method"] = result["timestamp_method"]
+    if file_settings is not None:
+        saved['file_segmentation'] = file_settings
     del result
     folder.mkdir(parents=True, exist_ok=True)
     saved["audio_file"] = cache_audio(wav, folder)

@@ -98,6 +98,21 @@ finally:
     recognizer.close()
 print('Mac Whisper base worker load, Metal inference, silence recognition, close: OK')
 
+# Exercise the file route with the same user-selected boundaries as the main UI.
+from asr import transcribe
+for mode in ('timed', 'utterance'):
+    file_job = job / ('file-' + mode)
+    file_job.mkdir()
+    result = transcribe(pcm, 'base', 'en', '', file_job, ROOT / 'models', 'auto', print,
+                        file_segmentation={'mode': mode, 'interval_seconds': 3, 'pause_seconds': 1.5})
+    assert result['segments'], result
+    assert result['file_segmentation']['mode'] == mode
+    assert all(row['end'] > row['start'] >= 0 for row in result['segments'])
+    if mode == 'timed':
+        assert all(row['end'] - row['start'] <= 3.001 for row in result['segments'])
+        assert any(row['start'] >= 3 for row in result['segments'])
+print('Mac file recognition with selected timed and pause boundaries: OK')
+
 import subprocess
 source = job/'sample.mp4'
 subtitles = job/'subtitles.ass'

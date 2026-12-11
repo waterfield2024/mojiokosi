@@ -195,14 +195,19 @@ def native_backends(compute="auto", executable="whisper-cli.exe"):
             if (ROOT / '.tools' / ('whisper-' + backend) / executable).is_file()]
 
 
-def prepare_whisper_model(name, models, progress=lambda s: None):
-    if native_backends():
+def prepare_whisper_model(name, models, progress=lambda s: None, *, file_segmentation=None):
+    if file_segmentation is None and native_backends():
         return ensure_model(name, models, progress)
     from whisper_hf_model import ensure_whisper_hf
     return ensure_whisper_hf(name, models, progress)
 
 
-def transcribe(wav, name, language, prompt, job, models, compute="auto", progress=lambda s: None):
+def transcribe(wav, name, language, prompt, job, models, compute="auto", progress=lambda s: None, *, file_segmentation=None):
+    if file_segmentation is not None:
+        # Resident workers honor the same bounded audio windows for every model;
+        # legacy whole-file whisper.cpp cannot apply these conversation settings.
+        from file_transcription import transcribe_file
+        return transcribe_file(wav, name, language, prompt, job, models, compute, progress, file_segmentation)
     from recognition_models import GRANITE_MODEL, HAAS_MODEL
     if name == HAAS_MODEL:
         from haas_asr import transcribe_file

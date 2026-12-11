@@ -90,6 +90,8 @@ def run_comparison(request,job):
     if request.get("mode") not in {"file","youtube"}:raise ValueError("動画・音声の指定が不正です。")
     compute = request.get("compute","auto")
     if compute not in {"auto","gpu","cpu"}:raise ValueError("処理方式が正しくありません。")
+    from file_segmentation import preferences as file_preferences
+    file_settings = file_preferences(request['file_segmentation']) if 'file_segmentation' in request else None
     source = str(request["source"])
     if request["mode"] == "youtube":source = engine.youtube_url(source)
     elif not Path(source).is_file():raise FileNotFoundError("音声・動画ファイルが見つかりません。")
@@ -104,6 +106,8 @@ def run_comparison(request,job):
             "automatic_text_corrections":False,"prompt":"","shared_seconds":None,"total_seconds":None,
             "results":{side:{"model":model,"state":"waiting","recognition_seconds":None}
                        for side,model in (("whisper",whisper),("granite",GRANITE_MODEL))}}
+    if file_settings is not None:
+        data['file_segmentation'] = file_settings
     def publish():
         write_json(path,data)
         engine.emit("comparison_update",comparison_path=str(path))
@@ -122,7 +126,8 @@ def run_comparison(request,job):
         data["audio_sha256"] = digest.hexdigest()
         cached = engine.cache_audio(wav,folder)
         # Download/check both models outside the recognition timers.
-        for side,prepare in (("whisper",lambda:prepare_whisper_model(whisper,engine.MODELS,status)),
+        for side,prepare in (("whisper",lambda:prepare_whisper_model(whisper,engine.MODELS,status,
+                              **({'file_segmentation': file_settings} if file_settings is not None else {}))),
                              ("granite",lambda:ensure_granite(engine.MODELS,status))):
             try:prepare()
             except Exception as exc:data["results"][side].update(state="failed",error=str(exc))
@@ -146,7 +151,8 @@ def run_comparison(request,job):
             began = time.perf_counter()
             try:
                 result = transcribe(wav,entry["model"],language if side=="whisper" else "auto","",model_job,
-                                    engine.MODELS,compute,lambda text:status(label+"："+text))
+                                    engine.MODELS,compute,lambda text:status(label+"："+text),
+                                    **({'file_segmentation': file_settings} if file_settings is not None else {}))
                 elapsed = time.perf_counter()-began
                 rows = assign_speakers(result["segments"],turns) if turns is not None else result["segments"]
                 audio_target = model_folder/".audio"/"source.flac";audio_target.parent.mkdir(exist_ok=True)
@@ -162,6 +168,7 @@ def run_comparison(request,job):
                 for key in ("speaker_error","speaker_memory_error"):
                     if data.get(key):saved[key] = data[key]
                 if result.get("timestamp_method"):saved["timestamp_method"] = result["timestamp_method"]
+                if file_settings is not None:saved['file_segmentation'] = file_settings
                 engine.save_result(saved,model_folder)
                 entry.update(state="complete",recognition_seconds=elapsed,device=result["device"],
                              backend=result["backend"],result_path=f"{side}/result.json")

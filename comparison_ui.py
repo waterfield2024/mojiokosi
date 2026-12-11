@@ -96,6 +96,7 @@ class ComparisonDialog(MergeControls,tk.Toplevel):
         if self.busy():return
         try:
             req = dict(self.request);req["whisper_model"] = WHISPER_CHOICES[self.model.get()]
+            req['file_segmentation'] = self.app.file_segmentation_settings()
             if req["mode"] == "youtube":req["source"] = youtube_url(req["source"])
             elif not req.get("source") or not Path(req["source"]).is_file():
                 from tkinter import filedialog
@@ -143,6 +144,10 @@ class ComparisonDialog(MergeControls,tk.Toplevel):
             language = {"ja":"日本語","en":"英語","auto":"自動判別"}.get(data.get("whisper_language",self.request.get("language","ja")),"自動判別")
             compute = {"auto":"自動","gpu":"GPU優先","cpu":"CPU"}.get(data.get("compute",self.request.get("compute","auto")),"自動")
             self.conditions.set(f"Whisper：{language} ／ Granite：言語自動判別 ／ 処理方式：{compute} ／ 自動修正・話題ヒントなし")
+            from file_segmentation import description
+            boundary = data.get('file_segmentation') if data else self.app.file_segmentation_settings()
+            if boundary is not None:
+                self.conditions.set(self.conditions.get() + ' ／ 会話の区切り：' + description(boundary))
             if data:
                 self.summary.set(f"動画・音声 {seconds_text(data.get('audio_seconds'))}　 共通準備 {seconds_text(data.get('shared_seconds'))}　 全体 {seconds_text(data.get('total_seconds'))}")
             else:self.summary.set("同じ動画・音声を、一度の操作で両モデルにかけられます。")
