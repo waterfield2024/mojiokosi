@@ -10,7 +10,7 @@ Whisper baseから始めてください。turbo・Granite・文脈AIを併用す
 3. Terminalで次を実行します。以降は `start.command` をダブルクリックして起動できます。
 
 ```bash
-git clone https://github.com/waterfield2024/mojiokosi.git
+git clone -b stable https://github.com/waterfield2024/mojiokosi.git
 cd mojiokosi
 bash start.command
 ```

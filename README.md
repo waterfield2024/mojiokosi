@@ -1,5 +1,11 @@
 # Whisper Local
 
+**[最新版のソースと説明書は stable にあります](https://github.com/waterfield2024/mojiokosi/tree/stable)。**
+この `main` は、旧版のアプリから更新を続けられるように残している移行用の版です。
+旧版で「アプリを更新…」から「更新して再起動」を選ぶと、移行用の版を経て自動で最新版に進みます。
+途中で通信が切れた場合は、アプリからもう一度「アプリを更新…」を開いてください。
+新規に取得する場合は `git clone -b stable https://github.com/waterfield2024/mojiokosi.git` を使います。
+
 YouTube・保存した動画・PCで再生中の音声を、日本語の字幕にするWindows／Apple Silicon Mac向けPythonプログラムです。
 ソースをクローンし、自分のPCのPython環境で起動します。独自の起動用EXEは配布しません。
 
@@ -45,7 +51,7 @@ Macの再生音声はBlackHole 2ch経由で取り込み、Nemotronノイズ除�
 Gitを使う場合：
 
 ```powershell
-git clone https://github.com/waterfield2024/mojiokosi.git
+git clone -b stable https://github.com/waterfield2024/mojiokosi.git
 cd mojiokosi
 .\start.cmd
 ```
@@ -294,7 +300,7 @@ YouTube取得とソフト・モデルの初回取得には外部通信を使い�
 **「更新内容を見る…」** ボタンから更新画面を開けます。自動確認ではプログラムの入れ替えは行いません。
 最新版の場合は通知せず、オフラインや通信エラーの場合もそのまま使えます。必要に応じて手動で再確認してください。
 
-メイン画面の右下にある **「アプリを更新…」** を押すと、GitHubの `main` の最新版を確認します。
+メイン画面の右下にある **「アプリを更新…」** を押すと、GitHubの `stable` の最新版を確認します。
 更新番号・日時・変更の概要を確認して **「更新して再起動」** を押してください。
 ダウンロードと検証、必要なライブラリの準備が終わると、自動でアプリが開き直します。
 ZIPから使い始めた場合も利用でき、Gitのインストールは不要です。

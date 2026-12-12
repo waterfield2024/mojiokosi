@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import messagebox, ttk
 
-from app_update import check_latest, current_version, prepare_update
+from app_update import BRANCH, check_latest, current_version, prepare_update
 
 
 class StartupUpdateCheck:
@@ -78,9 +78,10 @@ class StartupUpdateCheck:
 
 
 class UpdateDialog(tk.Toplevel):
-    def __init__(self, app):
+    def __init__(self, app, *, continue_update=False):
         from engine import ROOT
         super().__init__(app.root)
+        self.continue_update = continue_update
         self.app, self.installation = app, ROOT
         self.busy, self.closed, self.release = False, False, None
         self.events = queue.Queue()
@@ -90,7 +91,9 @@ class UpdateDialog(tk.Toplevel):
         frame = ttk.Frame(self, padding=24)
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text='Whisperを最新版に更新', font=('Yu Gothic UI', 16, 'bold')).pack(anchor='w')
-        ttk.Label(frame, text='更新元：waterfield2024 / mojiokosi（main）').pack(anchor='w', pady=(12, 4))
+        ttk.Label(frame, text=f'更新元：waterfield2024 / mojiokosi（{BRANCH}）').pack(anchor='w', pady=(12, 4))
+        if continue_update:
+            ttk.Label(frame, text='更新の続きです。フォルダーを整理した最新版に移行します。').pack(anchor='w')
         ttk.Label(frame, text=f'現在の更新番号：{current_version(ROOT)}').pack(anchor='w')
         self.detail = tk.StringVar(value='最新版を確認しています…')
         ttk.Label(frame, textvariable=self.detail, wraplength=540, justify='left').pack(fill='x', pady=18)
@@ -167,6 +170,7 @@ class UpdateDialog(tk.Toplevel):
                 continue
             self.idle()
             if kind == 'error':
+                self.continue_update = False
                 self.status.set(value)
                 self.detail.set('更新を完了できませんでした。アプリと保存データは変更していません。')
             elif kind == 'checked':
@@ -181,6 +185,9 @@ class UpdateDialog(tk.Toplevel):
                 self.detail.set(f'最新の更新番号：{value["sha"][:8]}　／　{date}\n{value["message"][:250]}')
                 self.status.set(f'更新できます（{value["changes"]}ファイル）。' if value['changes'] else '最新版です。更新は必要ありません。')
                 self.idle()
+                if self.continue_update:
+                    self.continue_update = False
+                    self.install()
             elif kind == 'prepared':
                 try:
                     self.app.commit()
@@ -208,7 +215,7 @@ class UpdateDialog(tk.Toplevel):
             self.app.root.after(0, self.app.resume_saved_voice_pools)
 
 
-def open_update(app):
+def open_update(app, *, continue_update=False):
     dialog = getattr(app, 'update_dialog', None)
     if dialog and dialog.winfo_exists():
         dialog.lift()
@@ -229,7 +236,7 @@ def open_update(app):
             messagebox.showinfo('アプリの更新', '修正した話者を覚えています。完了後に開いてください。', parent=app.root)
             return
         app.data_transfer_active = True
-        app.update_dialog = UpdateDialog(app)
+        app.update_dialog = UpdateDialog(app, continue_update=continue_update)
     except Exception as exc:
         app.data_transfer_active = False
         messagebox.showerror('アプリの更新', str(exc), parent=app.root)

@@ -569,6 +569,11 @@ def main():
             app.live_shortcut = LiveShortcut(app)
             if "--smoke-test" in sys.argv:
                 root.after(800, root.destroy)
+            elif __name__ == '__main__':
+                from layout_upgrade import take_update_request
+                if take_update_request(ROOT):
+                    from update_ui import open_update
+                    root.after_idle(lambda: open_update(app, continue_update=True))
             root.mainloop()
     except (OSError, ValueError) as exc:
         messagebox.showerror("保存データを読み込めません", f"{exc}\n\n元のデータはそのまま残しています。保存先を確認して起動し直してください。", parent=root)

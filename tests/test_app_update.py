@@ -139,6 +139,35 @@ class Installation(unittest.TestCase):
         self.assertEqual((update.updates_dir(self.root) / 'installed.json').read_bytes(), state)
         self.assert_personal_data()
 
+    def test_flat_to_package_update_rolls_back_and_retries_with_checkout_newlines(self):
+        old = b'# flat module\n'
+        (self.root / 'engine.py').write_bytes(old.replace(b'\n', b'\r\n'))
+        (self.root / 'my_extension.py').write_text('local', 'utf-8')
+        previous = {'sha': '9' * 40, 'files': {'engine.py': update.blob_hash(old)}}
+        receipt = update.updates_dir(self.root) / 'installed.json'
+        update.atomic_json(receipt, previous)
+        module = self.root / 'whisper_local/core/engine.py'
+        with self.assertRaises(OSError):
+            update.apply_update(self.root, self.prepare(), validate=lambda: self.fail('unavailable'))
+        self.assertFalse(module.exists())
+        self.assertEqual((self.root / 'engine.py').read_bytes(), b'# flat module\r\n')
+        self.assertEqual(json.loads(receipt.read_text('utf-8')), previous)
+        update.apply_update(self.root, self.prepare())
+        self.assertFalse((self.root / 'engine.py').exists())
+        self.assertEqual(module.read_bytes(), b'# new\n')
+        self.assertEqual((self.root / 'my_extension.py').read_text('utf-8'), 'local')
+        self.assert_personal_data()
+
+    def test_moved_source_with_local_edits_blocks_removal(self):
+        old = self.root / 'engine.py'
+        old.write_bytes(b'# local edit\n')
+        update.atomic_json(update.updates_dir(self.root) / 'installed.json',
+                           {'sha': '9' * 40, 'files': {'engine.py': update.blob_hash(b'old')}})
+        with self.assertRaisesRegex(ValueError, '手動で変更'):
+            self.prepare()
+        self.assertEqual(old.read_bytes(), b'# local edit\n')
+        self.assert_personal_data()
+
     def test_network_error_changes_no_installed_files(self):
         with patch.object(update, 'get_url', side_effect=OSError('offline')):
             with self.assertRaises(OSError):
@@ -187,6 +216,16 @@ class Installation(unittest.TestCase):
 
 
 class ArchiveValidation(unittest.TestCase):
+    def test_package_update_restricts_assets_and_excludes_generated_files(self):
+        for name in ('whisper_local/live/realtime.py', 'whisper_local/recognition/whisper/__init__.py',
+                     'resources/whisper.ico', 'requirements/requirements-lock.txt'):
+            self.assertEqual(update.source_path(name), name)
+        for name in ('whisper_local/user.json', 'whisper_local/__pycache__/app.py',
+                     'whisper_local/.env/app.py', 'whisper_local/../models/data.py',
+                     'resources/main.py', 'requirements/personal.txt', 'resources/new_manifest.json'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                update.source_path(name)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
