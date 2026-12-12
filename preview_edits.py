@@ -1,4 +1,4 @@
-"""Commit the private preview draft only after the user chooses an MP4 destination."""
+"""Commit the preview draft when the user saves edits or confirms MP4 export."""
 from copy import deepcopy
 from context_ai import write_json
 from manual_corrections import prepare_edit, learn_edit

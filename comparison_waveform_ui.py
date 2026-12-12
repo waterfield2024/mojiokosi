@@ -148,9 +148,9 @@ class RangeWaveform(ttk.Frame):
             elif state=="error":
                 self.data = self.overview
                 self.note.set("波形を表示できません。時刻入力でも調整できます。")
-            self.draw()
             if state in ("ready", "error"):
                 self.generation = None
+            self.draw()
         if self.generation is not None:
             self._poll_after = self.after(40, self.poll)
 
@@ -159,6 +159,28 @@ class RangeWaveform(ttk.Frame):
         left,right=self.bounds();return left+(seconds-self.view[0])/(self.view[1]-self.view[0])*(right-left)
     def time_at(self,x):
         left,right=self.bounds();return self.view[0]+max(0.,min(1.,(x-left)/(right-left)))*(self.view[1]-self.view[0])
+
+    def draw_envelope(self, top, bottom, color):
+        """Draw only the samples in view, at most one peak pair per pixel."""
+        data = self.data
+        if not data:
+            return
+        left, right = self.bounds()
+        low, high = data["low"], data["high"]
+        first = max(0, math.floor((self.view[0] - data["start"]) / data["step"]))
+        last = min(len(low), math.ceil((self.view[1] - data["start"]) / data["step"]))
+        stride = max(1, math.ceil((last - first) / max(1, right-left)))
+        peak = max(1, max(high, default=0), -min(low, default=0))
+        mid, scale = (top + bottom) / 2, (bottom - top) / (2 * peak)
+        upper, lower = [], []
+        for index in range(first, last, stride):
+            stop = min(index + stride, last)
+            x = self.x_at(data["start"] + (index + stop) / 2 * data["step"])
+            if left <= x <= right:
+                upper.append((x, mid - max(high[index:stop]) * scale))
+                lower.append((x, mid - min(low[index:stop]) * scale))
+        if len(upper) >= 2:
+            self.canvas.create_polygon(upper + lower[::-1], fill=color, outline="", tags="wave")
 
     def draw(self):
         if self.closed or not self.canvas.winfo_exists():return
@@ -172,20 +194,7 @@ class RangeWaveform(ttk.Frame):
             if b>=self.view[0] and a<=self.view[1]:
                 canvas.create_rectangle(max(left,self.x_at(a)),top,min(right,self.x_at(b)),bottom,fill=c["tint"],outline="",tags="selection")
         canvas.create_line(left,mid,right,mid,fill=c["line"])
-        if self.data:
-            data=self.data;low,high=data["low"],data["high"]
-            first = max(0, math.floor((self.view[0] - data["start"]) / data["step"]))
-            last = min(len(low), math.ceil((self.view[1] - data["start"]) / data["step"]))
-            stride = max(1, math.ceil((last - first) / max(1, right-left)))
-            peak=max(1,max(high,default=0),-min(low,default=0));upper=[];lower=[]
-            for index in range(first, last, stride):
-                stop = min(index + stride, last)
-                x=self.x_at(data["start"]+(index+stop)/2*data["step"])
-                if x<left or x>right:continue
-                upper.extend((x,mid-max(high[index:stop])/peak*(bottom-top)/2))
-                lower.append((x,mid-min(low[index:stop])/peak*(bottom-top)/2))
-            points=upper+[v for pair in reversed(lower) for v in pair]
-            if len(points)>=6:canvas.create_polygon(*points,fill=c["accent"] if self.enabled else c["muted"],outline="",tags="wave")
+        self.draw_envelope(top, bottom, c["accent"] if self.enabled else c["muted"])
         if self.spans:
             for name,t in (("開始",self.spans[0][0]),("終了",self.spans[-1][1])):
                 if self.view[0]<=t<=self.view[1]:

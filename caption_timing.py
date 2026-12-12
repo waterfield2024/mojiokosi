@@ -51,16 +51,19 @@ def timed_segments(segments, duration=None):
     return sorted(resolved, key=lambda row:row["start"])
 
 
+def can_overlap(target, other):
+    return bool(target.get('overlap_group') and target['overlap_group'] == other.get('overlap_group')
+                and target.get('speaker') != other.get('speaker'))
+
+
 def validate_change(segments, index, start, end, duration=None):
     start, end = checked_interval({"start":start, "end":end})
     if duration is not None and end > math.floor(duration*100+1e-6)/100:
         raise ValueError(f"終了は動画の長さ（{duration:.2f}秒）以内にしてください。")
     for row in timed_segments(segments, duration):
         if row["_caption_index"] == index:continue
-        target = segments[index]
-        if (target.get('overlap_group') and target['overlap_group'] == row.get('overlap_group')
-                and target.get('speaker') != row.get('speaker')): continue
-        other_start, other_end = round(row["start"],2), round(row["end"],2)
+        if can_overlap(segments[index], row):continue
+        other_start, other_end = round(row["start"]*100)/100, round(row["end"]*100)/100
         if start < other_end and other_start < end:
             raise ValueError(f"字幕 {row['_caption_index']+1}（{other_start:.2f}〜{other_end:.2f}秒）と重なります。開始・終了を調整してください。")
     return {"start":start, "end":end}

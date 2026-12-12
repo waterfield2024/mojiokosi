@@ -17,6 +17,7 @@ from live_process import ProcessJob
 from vertical_subtitles import DIRECTIONS, POSITIONS
 from video_layout import CaptionLayout, normalize_layout
 from caption_timing_ui import CaptionTimingEditor
+from caption_timeline_ui import CaptionTimeline
 
 
 class VideoPreviewDialog(tk.Toplevel):
@@ -52,13 +53,11 @@ class VideoPreviewDialog(tk.Toplevel):
         self.transient(app.root)
         self.geometry(f"{min(1080,self.winfo_screenwidth()-80)}x{min(820,self.winfo_screenheight()-100)}")
         self.minsize(820, 620)
-        outer = ttk.Frame(self, padding=16); outer.pack(fill="both", expand=True)
+        outer = ttk.Frame(self, padding=12); outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1); outer.rowconfigure(2, weight=1)
-        ttk.Label(outer, text="MP4の再生" if playback_path else "録音した音声を確認して、MP4に保存" if audio_only else "動画を確認して、字幕付きMP4に保存",
-                  style="Preview.Title.TLabel").grid(row=0,column=0,sticky="w")
-        self.source_hint = ttk.Label(outer, text="この録音に映像はありません。再生すると音声が流れ、字幕を黒背景で表示します。" if audio_only else
-            "まず再生して確認してください。必要なときだけ、下のボタンから字幕を編集できます。", wraplength=980)
-        self.source_hint.grid(row=1,column=0,sticky="ew",pady=(6,10))
+        self.source_hint = ttk.Label(outer, text=("録音のみのため背景は黒です。　" if audio_only else "") +
+            "字幕バーの左端で開始、右端で終了を調整。中央をドラッグすると字幕全体が移動します。", wraplength=980)
+        self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
         self.source_hint.bind("<Configure>",lambda e:self.source_hint.configure(wraplength=max(300,e.width)))
         self.style_panel = ttk.Frame(outer);self.style_panel.grid(row=5,column=0,sticky="ew",pady=6)
         controls = ttk.Frame(self.style_panel); controls.pack(fill="x",pady=(0,6))
@@ -79,22 +78,29 @@ class VideoPreviewDialog(tk.Toplevel):
         self.size_scale = ttk.Scale(size_row,from_=50,to=200,variable=self.size,command=self.change_size,style="Preview.Horizontal.TScale")
         self.size_scale.pack(side="left",fill="x",expand=True,padx=12)
         ttk.Label(size_row,textvariable=self.size_text,width=7).pack(side="right")
-        seek_row = ttk.Frame(outer);seek_row.grid(row=3,column=0,sticky="ew",pady=(12,6))
+        seek_row = ttk.Frame(outer);seek_row.grid(row=3,column=0,sticky="ew",pady=(8,6))
         self.play_button=ttk.Button(seek_row,text="準備中…",width=12,style="Accent.TButton",command=self.toggle_play,state="disabled")
         self.play_button.pack(side="left",padx=(0,8))
         self.restart_button = ttk.Button(seek_row,text="最初から",command=self.restart_playback,state="disabled")
         self.restart_button.pack(side="left")
+        self.previous_button = ttk.Button(seek_row,text="前の字幕",command=lambda:self.step(-1))
+        self.next_button = ttk.Button(seek_row,text="次の字幕",command=lambda:self.step(1))
+        if not playback_path:
+            self.previous_button.pack(side="left",padx=6)
+            self.next_button.pack(side="left")
         self.seek_scale = ttk.Scale(seek_row,from_=0,to=1,variable=self.seek_value,command=self.seek_changed,state="disabled",style="Preview.Horizontal.TScale")
         self.seek_scale.pack(side="left",fill="x",expand=True,padx=8)
         ttk.Label(seek_row,textvariable=self.time_text,width=25).pack(side="right")
-        toolbar=ttk.Frame(outer);toolbar.grid(row=4,column=0,sticky="ew",pady=(0,4))
+        actions=ttk.Frame(outer);actions.grid(row=9,column=0,sticky="ew")
+        toolbar=ttk.Frame(actions);toolbar.pack(side="left")
         self.edit_button=ttk.Button(toolbar,text="字幕を編集…",command=lambda:self.show_panel("edit"),state="disabled")
         self.edit_button.pack(side="left")
         self.style_button=ttk.Button(toolbar,text="位置・文字サイズ…",command=lambda:self.show_panel("style"),state="disabled")
         self.style_button.pack(side="left",padx=8)
         self.timing = CaptionTimingEditor(outer,self);self.timing.grid(row=6,column=0,sticky="ew")
-        self.previous_button = ttk.Button(toolbar,text="前の字幕",command=lambda:self.step(-1))
-        self.next_button = ttk.Button(toolbar,text="次の字幕",command=lambda:self.step(1))
+        self.timeline = CaptionTimeline(outer, self)
+        self.timeline.grid(row=4,column=0,sticky="ew")
+        self.timeline.grid_remove()
         self.timing.grid_remove();self.style_panel.grid_remove()
         notice=self.notice_row=ttk.Frame(outer);notice.grid(row=7,column=0,sticky="ew")
         self.problem_button=ttk.Button(notice,text="問題の字幕を直す",command=self.edit_problem)
@@ -109,14 +115,15 @@ class VideoPreviewDialog(tk.Toplevel):
         status_label=ttk.Label(status_row,textvariable=self.status,wraplength=760)
         status_label.pack(side="left",fill="x",expand=True)
         status_label.bind("<Configure>",lambda e:status_label.configure(wraplength=max(300,e.width)))
-        actions=ttk.Frame(outer);actions.grid(row=9,column=0,sticky="ew")
         self.save_button=ttk.Button(actions,text="MP4を保存…",style="Accent.TButton",command=self.save,state="disabled")
         self.save_button.pack(side="right")
+        self.edits_button=ttk.Button(actions, text="編集だけ保存", command=lambda:self.save(edits_only=True), state="disabled")
+        if not playback_path:self.edits_button.pack(side="right",padx=(8,0))
         ttk.Button(actions,text="閉じる",command=self.destroy).pack(side="right",padx=8)
         if playback_path:
             self.title("MP4の再生")
             self.source_hint.grid_remove()
-            toolbar.grid_remove()
+            toolbar.pack_forget()
             self.notice_row.grid_remove()
             self.save_button.pack_forget()
             self.canvas.configure(cursor="")
@@ -127,11 +134,11 @@ class VideoPreviewDialog(tk.Toplevel):
         self.start_prepare()
 
     def show_panel(self, name):
+        if self.panel == "edit" and not self.timing.apply_pending():return
         self.panel = None if self.panel == name else name
         self.timing.grid_remove();self.style_panel.grid_remove()
-        self.previous_button.pack_forget();self.next_button.pack_forget()
         if self.panel == "edit":
-            self.timing.grid();self.previous_button.pack(side="left");self.next_button.pack(side="left",padx=6)
+            self.timing.grid()
         elif self.panel == "style":self.style_panel.grid()
         self.edit_button.configure(text="字幕編集を閉じる" if self.panel=="edit" else "字幕を編集…")
         self.style_button.configure(text="見た目の調整を閉じる" if self.panel=="style" else "位置・文字サイズ…")
@@ -151,15 +158,21 @@ class VideoPreviewDialog(tk.Toplevel):
         if exc:
             self.notice_row.grid();self.problem_button.pack(side="right",padx=(8,0))
         else:self.problem_button.pack_forget();self.notice_row.grid_remove()
-        if exc:self.save_button.configure(state="disabled")
+        if exc:self.enable_save(False)
+
+    def enable_save(self, ready):
+        state = "normal" if ready and not self.media_failed and not self.playback_path else "disabled"
+        for button in (self.save_button, self.edits_button):
+            button.configure(state=state)
 
     def finish_preparing(self):
         self.preparing.stop();self.preparing.pack_forget()
 
     def media_error(self, text):
         self.resume_after_seek=False;self.stop_playback()
+        self.timeline.reset()
         self.media_failed=True;self.busy=False;self.finish_preparing()
-        self.status.set(text);self.save_button.configure(state="disabled")
+        self.status.set(text);self.enable_save(False)
         self.play_button.configure(text="再生できません",state="disabled")
         self.seek_scale.configure(state="disabled");self.restart_button.configure(state="disabled")
         self.retry_button.pack(side="right",padx=(8,0));self.draw()
@@ -178,6 +191,7 @@ class VideoPreviewDialog(tk.Toplevel):
             self.temp=None
 
     def start_prepare(self):
+        self.timeline.reset()
         for timer in (self.poll_id,self.seek_id):
             if timer:self.after_cancel(timer)
         self.poll_id=self.seek_id=None;self.release_worker()
@@ -185,7 +199,7 @@ class VideoPreviewDialog(tk.Toplevel):
         self.source=self.frame=self.layout=None;self.media_failed=False;self.busy=False
         self.want_playing=False;self.play_state="stopped";self.resume_after_seek=False
         self.set_caption_problem();self.retry_button.pack_forget()
-        self.play_button.configure(text="準備中…",state="disabled");self.save_button.configure(state="disabled")
+        self.play_button.configure(text="準備中…",state="disabled");self.enable_save(False)
         for button in (self.edit_button,self.style_button,self.restart_button):button.configure(state="disabled")
         self.seek_scale.configure(state="disabled");self.time_text.set("")
         self.status.set("録音した音声を準備しています…" if self.audio_only else "動画を準備しています…")
@@ -250,6 +264,7 @@ class VideoPreviewDialog(tk.Toplevel):
                         self.resume_after_seek = True
                         self.seek_to(0)
                     else:
+                        self.timeline.prepare()
                         self.rebuild()
                 elif kind=="frame":
                     self.busy=False
@@ -257,8 +272,8 @@ class VideoPreviewDialog(tk.Toplevel):
                         if self.seek_id:self.after_cancel(self.seek_id);self.seek_id=None
                         with Image.open(event["frame"]) as image:self.frame=image.convert("RGB")
                         self.shown_time=event["seconds"];self.finish_preparing()
-                        self.status.set("再生できます。" if self.playback_path else "再生できます。確認が済んだら「MP4を保存…」を押してください。")
-                        self.draw();self.save_button.configure(state="normal" if self.layout else "disabled")
+                        self.status.set("再生できます。" if self.playback_path else "目盛りをクリックして移動　／　ホイールで拡大・縮小　／　ドラッグ中はEscで取り消し")
+                        self.draw();self.enable_save(self.layout)
                         self.play_button.configure(text="▶ 再生",state="normal");self.update_timebar(self.shown_time)
                         if self.resume_after_seek:
                             self.resume_after_seek=False;self.start_playback()
@@ -290,7 +305,7 @@ class VideoPreviewDialog(tk.Toplevel):
                     if kind=="error":
                         self.media_error(text)
                 elif kind=="exit" and not self.closed:
-                    self.save_button.configure(state="disabled")
+                    self.enable_save(False)
                     self.want_playing=False;self.play_state="stopped";self.play_button.configure(text="再生",state="disabled")
                     if not self.media_failed:
                         detail=event.get("detail","").splitlines()
@@ -314,6 +329,7 @@ class VideoPreviewDialog(tk.Toplevel):
     def update_timebar(self, seconds):
         self.seek_value.set(max(0.,min(self.maximum,seconds)))
         self.time_text.set(f"{timestamp(seconds)[:-1]} / {timestamp(self.duration or self.maximum)[:-1]}")
+        self.timeline.set_playhead(seconds)
 
     def toggle_play(self):
         if self.source is None or self.media_failed or self.frame is None:return
@@ -355,7 +371,7 @@ class VideoPreviewDialog(tk.Toplevel):
         except ValueError as exc:
             self.layout=None;self.set_caption_problem(exc)
         if self.frame is not None and not self.busy and abs(self.shown_time-self.target_time)<.001:
-            self.save_button.configure(state="normal" if self.layout and not self.media_failed else "disabled")
+            self.enable_save(self.layout)
         elif self.frame is None and not self.busy and hasattr(self,"maximum"):
             first=self.layout.cues[0] if self.layout else None
             self.seek_to((first["start_cs"]+first["end_cs"])/200 if first else 0)
@@ -386,8 +402,8 @@ class VideoPreviewDialog(tk.Toplevel):
         self.resume_after_seek=self.resume_after_seek or self.want_playing
         if self.play_state!="stopped":self.stop_playback()
         self.target_time=max(0.,min(self.maximum,float(value)))
-        self.time_text.set(f"{timestamp(self.target_time)[:-1]} / {timestamp(self.duration or self.maximum)[:-1]}")
-        self.save_button.configure(state="disabled")
+        self.update_timebar(self.target_time)
+        self.enable_save(False)
         self.play_button.configure(state="disabled")
         if self.seek_id:self.after_cancel(self.seek_id)
         self.seek_id=self.after(140,self.request_frame)
@@ -465,7 +481,7 @@ class VideoPreviewDialog(tk.Toplevel):
         self.settings["y"]=max(0.,min(1.,(event.y-dy-oy)/factor/self.height))
         self.layout.settings.update(x=self.settings["x"],y=self.settings["y"]);self.draw()
 
-    def save(self):
+    def save(self, *, edits_only=False):
         if self.media_failed or not self.layout or self.frame is None or self.busy or self.seek_id:return
         if not self.timing.apply_pending():return
         self.resume_after_seek=False;self.stop_playback()
@@ -474,8 +490,8 @@ class VideoPreviewDialog(tk.Toplevel):
             self.apply_size()
             if self.layout is None:return
             self.settings=normalize_layout(self.settings)
-            self.app.save_video_preview(self)
-        except Exception as exc:messagebox.showerror("動画を保存できません",str(exc),parent=self)
+            self.app.save_video_preview(self, edits_only=edits_only)
+        except Exception as exc:messagebox.showerror("字幕を保存できません" if edits_only else "動画を保存できません",str(exc),parent=self)
 
     def destroy(self):
         if self.closed:return
@@ -485,6 +501,7 @@ class VideoPreviewDialog(tk.Toplevel):
             if timer:
                 try:self.after_cancel(timer)
                 except tk.TclError:pass
+        self.timeline.close()
         self.preparing.stop();self.release_worker()
         if getattr(self.app,"video_preview",None) is self:self.app.video_preview=None
         super().destroy()

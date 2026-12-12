@@ -58,8 +58,6 @@ class CaptionTimingEditor(ttk.Frame):
             ttk.Button(controls,text="今を開始に" if edge=="start" else "今を終了に",
                        command=lambda which=edge:self.capture(which)).pack(side="left",padx=(0,10))
         ttk.Button(controls,text="反映",width=5,command=self.apply_pending).pack(side="left")
-        self.undo_button = ttk.Button(selection,text="変更を戻す",command=self.undo,state="disabled")
-        self.undo_button.pack(side="right",padx=(8,0))
         ttk.Label(self,textvariable=self.feedback,wraplength=760).grid(row=3,column=0,sticky="w",pady=(4,0))
 
     def label(self, index):
@@ -127,6 +125,7 @@ class CaptionTimingEditor(ttk.Frame):
         self.refresh_profiles()
         self.text.configure(state="normal");self.text.delete("1.0","end");self.text.insert("1.0",row["text"]);self.text.edit_reset()
         self.loaded = self.form()
+        self.dialog.timeline.refresh()
 
     def choose(self, event=None):
         target = self.indices[self.choice.current()]
@@ -204,11 +203,11 @@ class CaptionTimingEditor(ttk.Frame):
         if candidate != dialog.result:
             self.history.append((self.index,old));self.history = self.history[-50:]
         dialog.result = candidate;dialog.layout = layout;dialog.set_caption_problem(problem)
-        self.load(self.index);self.undo_button.configure(state="normal" if self.history else "disabled")
+        self.load(self.index)
         self.feedback.set(f"字幕 {self.index+1} の変更を反映しました。" + ("話者の変更はこの字幕だけです。" if self.target else
                           "話者名の編集は同じ話者の全字幕に反映されます。"))
         if dialog.frame is not None and not dialog.busy and dialog.seek_id is None:
-            dialog.save_button.configure(state="normal" if layout else "disabled")
+            dialog.enable_save(layout)
         dialog.draw()
         return True
 
@@ -229,7 +228,6 @@ class CaptionTimingEditor(ttk.Frame):
         except ValueError as exc:self.feedback.set(str(exc));return
         self.history.pop();dialog.result = candidate;dialog.layout = layout;dialog.set_caption_problem(problem)
         self.load(index);self.feedback.set("直前の字幕編集を戻しました。")
-        self.undo_button.configure(state="normal" if self.history else "disabled")
         if dialog.frame is not None and not dialog.busy and dialog.seek_id is None:
-            dialog.save_button.configure(state="normal" if layout else "disabled")
+            dialog.enable_save(layout)
         dialog.draw()

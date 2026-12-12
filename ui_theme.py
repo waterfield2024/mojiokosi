@@ -12,7 +12,7 @@ THEME_OPTIONS = {("Macに合わせる" if IS_MAC else "Windowsに合わせる"):
 PALETTES = {
     "light": dict(page="#eef2ef", surface="#ffffff", ink="#192f2c", muted="#506661",
                   line="#cdd9d3", accent="#076c56", primary="#086c56", on_primary="#ffffff",
-                  tint="#dff2e8", disabled="#f1f4f2", disabled_ink="#687b73",
+                  tint="#dff2e8", playhead="#d6441d", disabled="#f1f4f2", disabled_ink="#687b73",
                   pressed="#dce8e1", hover="#eff6f1", hover_line="#92afa1",
                   primary_disabled="#e1eae4", primary_disabled_ink="#637a6c",
                   primary_pressed="#074a3c", primary_hover="#075b48", soft_hover="#c6e8d6",
@@ -26,7 +26,7 @@ PALETTES = {
                   diff_granite="#dbeaff", diff_granite_ink="#16477e"),
     "dark": dict(page="#101816", surface="#1c2824", ink="#edf5ef", muted="#b1c3b8",
                  line="#3c5046", accent="#98dfb9", primary="#94dfb6", on_primary="#102e22",
-                 tint="#294438", disabled="#24312b", disabled_ink="#91a297",
+                 tint="#294438", playhead="#ff875e", disabled="#24312b", disabled_ink="#91a297",
                  pressed="#344c3e", hover="#2a3a31", hover_line="#658671",
                  primary_disabled="#314438", primary_disabled_ink="#a1b8a8",
                  primary_pressed="#badfc9", primary_hover="#aaedc7", soft_hover="#345641",

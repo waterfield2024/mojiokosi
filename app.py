@@ -534,12 +534,16 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         except Exception as exc:
             messagebox.showerror("動画を保存できません", str(exc))
 
-    def save_video_preview(self, preview):
+    def save_video_preview(self, preview, *, edits_only=False):
         if self.proc or self.video_preview is not preview:
             return
         from video_layout import normalize_layout
-        from vertical_subtitles import DIRECTIONS, POSITIONS
         layout = normalize_layout(preview.settings)
+        if edits_only:
+            self.commit_video_preview(preview, layout)
+            self.stage = "字幕の編集を保存しました。次回のプレビューとSRT出力に反映されます。"
+            preview.destroy()
+            return
         folder = preview.folder
         audio_only = preview.result.get("video_export_mode") == "audio_subtitles"
         stem = "音声と字幕_黒背景" if audio_only else "字幕付き"
@@ -556,16 +560,20 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
             raise ValueError("ファイル名の末尾は .mp4 にしてください。")
         if output == preview.source.resolve():
             raise ValueError("元動画と同じ名前には保存できません。別の名前を指定してください。")
-        from preview_edits import save_preview_edits
-        save_preview_edits(self,preview,layout)
-        self.caption_direction.set(next(k for k,v in DIRECTIONS.items() if v == layout["direction"]))
-        if layout["direction"] == "vertical":
-            self.caption_position.set(next(k for k,v in POSITIONS.items() if v == layout["position"]))
+        self.commit_video_preview(preview, layout)
         data = json.loads(json.dumps(self.result_data))
         self.launch_worker({"operation": "video", "result": data, "caption_layout": layout,
                             "caption_direction": layout["direction"], "caption_position": layout["position"],
                             "prepared_video": str(preview.source), "result_folder": str(folder), "output": str(output)})
         preview.destroy()
+
+    def commit_video_preview(self, preview, layout):
+        from preview_edits import save_preview_edits
+        from vertical_subtitles import DIRECTIONS, POSITIONS
+        save_preview_edits(self,preview,layout)
+        self.caption_direction.set(next(k for k,v in DIRECTIONS.items() if v == layout["direction"]))
+        if layout["direction"] == "vertical":
+            self.caption_position.set(next(k for k,v in POSITIONS.items() if v == layout["position"]))
 
     def play_video(self):
         from video_preview_ui import VideoPreviewDialog
@@ -855,6 +863,8 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
             "   「誤変換辞書」はAIがONなら判断の参考、OFFなら文字列の一括置換に使います。\n"
             "   辞書を今の結果に適用することもできます。直前の一括置換は「置換を戻す」で戻せます。\n"
             "4. 「字幕付きMP4を保存」でプレビューを開きます。\n"
+            "   映像下の字幕バーは左端で開始、右端で終了、中央で全体を移動できます。ホイールで拡大・縮小できます。\n"
+            "   「編集だけ保存」で動画を書き出さずに変更を残せます。\n"
             "   「再生／一時停止」で音声付きの映像を確認できます。\n"
             "   再生中も字幕をドラッグして位置を調整し、文字サイズを変えられます。\n"
             "   「調整する字幕」を選び、文章・話者名を編集して「反映」で確認できます。\n"

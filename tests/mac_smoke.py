@@ -34,6 +34,8 @@ with patch.object(App, 'preload_live_models'), patch.object(App, 'schedule_live_
     app.live_shortcut = LiveShortcut(app)
     try:
         assert displays() and monitors()
+        from timeline_smoke import check_timeline
+        check_timeline(app, Path(data.name) / 'timeline', errors)
         app.open_history()
         root.update()
         panel = app.history_window

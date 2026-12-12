@@ -44,7 +44,8 @@ class CaptionLayout:
         self.starts = [cue["start_cs"] for cue in self.cues]
 
     def index_at(self, seconds):
-        time_cs = seconds * 100
+        # An exact caption boundary such as 0.29 s can multiply to 28.999999999999996.
+        time_cs = round(seconds * 100, 7)
         index = bisect_right(self.starts, time_cs) - 1
         return index if index >= 0 and time_cs < self.cues[index]["end_cs"] else None
 
