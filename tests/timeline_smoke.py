@@ -1,5 +1,6 @@
 """Test the real preview, edit persistence and burned frames with generated media."""
 import json
+import math
 import subprocess
 import time
 from unittest.mock import patch
@@ -77,9 +78,19 @@ def check_timeline(app, folder, errors):
         assert dialog.result['segments'][0]['caption_timing'] == first
         gesture(1.8, 2.8, 'seek')
         assert abs(dialog.shown_time - 2.8) < .02 and dialog.layout.index_at(dialog.shown_time) is None
+        full_span = line.view[1] - line.view[0]
+        assert abs(full_span - 6.) <= 1 / 25, line.view
         line.zoom(.5)
         root.update()
-        assert line.view[1] - line.view[0] == 3. and line.scrollbar.winfo_ismapped()
+        # View endpoints are rounded to microseconds; e.g. 4.297927 - 1.297927
+        # is 2.9999999999999996 on a narrow window.
+        left, right = line.view
+        assert math.isclose(right - left, full_span / 2, abs_tol=1e-6), (line.view, full_span)
+        assert math.isclose((left + right) / 2, dialog.shown_time, abs_tol=1e-6), (line.view, dialog.shown_time)
+        assert line.scrollbar.winfo_ismapped(), line.scrollbar.winfo_geometry()
+        first_fraction, last_fraction = line.scrollbar.get()
+        assert math.isclose(last_fraction - first_fraction, .5, abs_tol=1e-6), line.scrollbar.get()
+        print('Timeline zoom:', line.view, 'scrollbar:', line.scrollbar.get(), flush=True)
         dialog.edits_button.invoke()
         launch.assert_not_called()
         assert app.video_preview is None and not errors, errors
