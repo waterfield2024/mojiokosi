@@ -17,8 +17,8 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'user-data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
-from history_audio import audio_source, playback_target, utterance_interval
-from history_ui import HistoryWindow
+from whisper_local.library.history_audio import audio_source, playback_target, utterance_interval
+from whisper_local.library.history_ui import HistoryWindow
 
 
 def write_wav(path, seconds=3):
@@ -51,7 +51,7 @@ class HistoryAudioSources(unittest.TestCase):
         self.assertEqual(audio_source({'mode': 'realtime', 'recording_complete': True}, self.folder), flac)
 
     def test_source_file_fallback_without_cache(self):
-        source = self.folder / 'video.mp4'
+        source = self.folder / 'whisper_local.video.video.mp4'
         source.touch()
         self.assertEqual(audio_source({'source_mode': 'file', 'source': str(source)}, self.folder), source)
 
@@ -127,7 +127,7 @@ class HistoryPlaybackLifecycle(unittest.TestCase):
         panel.pause = Mock()
         panel.view = Mock()
         panel.view.tag_ranges.return_value = ()
-        self.target = patch('history_audio.playback_target', side_effect=lambda data, folder, row:
+        self.target = patch('whisper_local.library.history_audio.playback_target', side_effect=lambda data, folder, row:
                             (Path(DATA.name) / 'recording.wav', utterance_interval(row)))
         self.target.start()
         self.addCleanup(self.target.stop)

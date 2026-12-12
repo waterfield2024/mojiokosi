@@ -5,8 +5,8 @@ import tempfile
 import unittest
 
 from janome.tokenizer import Tokenizer
-from noun_search import load_synsets, noun_key
-from transcript_library import index_nouns, load_records, record_playback_target, related_rows, search_nouns
+from whisper_local.library.noun_search import load_synsets, noun_key
+from whisper_local.library.transcript_library import index_nouns, load_records, record_playback_target, related_rows, search_nouns
 
 
 class TranscriptLibraryTests(unittest.TestCase):

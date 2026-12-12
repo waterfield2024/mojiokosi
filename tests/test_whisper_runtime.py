@@ -24,7 +24,7 @@ class WhisperRuntime(unittest.TestCase):
                     if fullname.split('.')[0] in ('torchaudio', 'sentencepiece'):
                         raise AssertionError('Unnecessary native library requested: ' + fullname)
             sys.meta_path.insert(0, BlockedLibraries())
-            from whisper_hf_worker import whisper_classes
+            from whisper_local.recognition.whisper.whisper_hf_worker import whisper_classes
             model, processor = whisper_classes()
             from transformers import WhisperFeatureExtractor
             import numpy as np

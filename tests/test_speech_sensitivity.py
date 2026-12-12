@@ -18,9 +18,9 @@ for key in list(os.environ):
     if key.upper().startswith('WHISPER_'):del os.environ[key]
 os.environ['WHISPER_USER_DATA_DIR']=str(Path(DATA.name)/'data')
 os.environ['WHISPER_LEGACY_DATA_DIR']=str(Path(DATA.name)/'empty')
-from speech_preferences import profile,read_control,PROFILES
-from speech_gate import SpeechGate,audible,overlaps_speech
-from realtime_audio import Chunker,LoopbackCapture
+from whisper_local.recognition.speech_preferences import profile,read_control,PROFILES
+from whisper_local.recognition.speech_gate import SpeechGate,audible,overlaps_speech
+from whisper_local.live.realtime_audio import Chunker,LoopbackCapture
 
 
 def sound(seconds,peak=.0025):
@@ -29,22 +29,22 @@ def sound(seconds,peak=.0025):
 
 class SensitivitySettings(unittest.TestCase):
     def test_default_and_old_settings_remain_balanced(self):
-        from recording_settings import processing_preferences
+        from whisper_local.live.recording_settings import processing_preferences
         self.assertEqual(processing_preferences({})['speech_sensitivity'],'balanced')
         self.assertEqual(processing_preferences({'chunk_seconds':5})['speech_sensitivity'],'balanced')
 
     def test_save_restore_and_backup_keep_selection(self):
-        from recording_settings import save_settings,load_settings,settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import save_settings,load_settings,settings_for
+        from whisper_local.storage.data_backup import _validate
         with tempfile.TemporaryDirectory() as folder:
             folder=Path(folder)
-            with patch('recording_settings.settings_path',return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path',return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio',{},processing={'speech_sensitivity':'sensitive'}))
                 self.assertEqual(load_settings()['processing']['speech_sensitivity'],'sensitive')
                 self.assertEqual(_validate(folder,folder)['settings'],1)
 
     def test_invalid_values_rejected_and_bad_controls_keep_current(self):
-        from recording_settings import processing_preferences
+        from whisper_local.live.recording_settings import processing_preferences
         with tempfile.TemporaryDirectory() as folder:
             path=Path(folder)/'speech-control.json'
             for value in (None,True,3,[],{},'unknown'):
@@ -111,7 +111,7 @@ class DetectorSensitivity(unittest.TestCase):
             return Mock()
         module=SimpleNamespace(VadModelConfig=config,VoiceActivityDetector=create)
         gate=SpeechGate(DATA.name)
-        with patch('speech_gate.ensure_vad',return_value=Path('fixture.onnx')),patch.dict(sys.modules,{'sherpa_onnx':module}):
+        with patch('whisper_local.recognition.speech_gate.ensure_vad',return_value=Path('fixture.onnx')),patch.dict(sys.modules,{'sherpa_onnx':module}):
             gate.prepare();first=gate.detector
             gate.configure('balanced');gate.prepare()
             self.assertIs(gate.detector,first)
@@ -134,7 +134,8 @@ class DetectorSensitivity(unittest.TestCase):
 
 class LiveSensitivity(unittest.TestCase):
     def test_change_reaches_capture_and_filter_without_restart_or_timestamp_shift(self):
-        import engine,realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp);source=sound(2);events=[];capture_settings=[]
             class Capture:

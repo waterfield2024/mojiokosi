@@ -7,16 +7,16 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import platform_support as platform
-import mac_audio
+from whisper_local.system import platform_support as platform
+from whisper_local.system import mac_audio
 
 
 class PlatformRouting(unittest.TestCase):
     def test_update_helper_upgrades_existing_outdated_homebrew_tool(self):
-        import setup_mac
+        from whisper_local.setup import setup_mac
         with patch.object(setup_mac, 'current_media_tool', side_effect=[False, True, True]), \
              patch.object(setup_mac.subprocess, 'run', return_value=Mock(stdout=b'ffmpeg-full 7.1\n')), \
-             patch('setup_local.run') as install:
+             patch('whisper_local.setup.setup_local.run') as install:
             setup_mac.ensure_media_tools()
         install.assert_called_once_with(['/opt/homebrew/bin/brew', 'upgrade', 'ffmpeg-full'])
 
@@ -41,13 +41,13 @@ class PlatformRouting(unittest.TestCase):
 
     def test_mac_sources_can_update_but_native_data_cannot(self):
         from app_update import source_path
-        for name in ('start.command', 'setup.command', 'setup_mac.py', 'requirements-macos.txt'):
+        for name in ('start.command', 'setup.command', 'whisper_local/setup/setup_mac.py', 'requirements/requirements-macos.txt'):
             self.assertEqual(source_path(name), name)
         for name in ('.venv-macos/bin/python', '.setup-macos.json', 'UserData/settings.json'):
             with self.assertRaises(ValueError): source_path(name)
 
     def test_mac_does_not_start_copied_cuda_backends(self):
-        import asr
+        from whisper_local.recognition import asr
         with patch.object(asr, 'IS_MAC', True):
             self.assertEqual(asr.native_backends('auto'), [])
             with self.assertRaises(ValueError): asr.native_backends('invalid')
@@ -97,7 +97,7 @@ class AudioAdapters(unittest.TestCase):
 
 class CrossOSData(unittest.TestCase):
     def test_windows_and_mac_paths_rebase_without_changing_speech_or_outside_paths(self):
-        import user_data as ud
+        from whisper_local.storage import user_data as ud
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for old in (r'C:\Users\User\whisper-local\UserData', '/Users/person/whisper-local/UserData'):
@@ -112,8 +112,8 @@ class CrossOSData(unittest.TestCase):
     def test_foreign_speaker_sources_validate_then_relocate_on_copy(self):
         import json
         import wave
-        import user_data as ud
-        from data_backup import _validate
+        from whisper_local.storage import user_data as ud
+        from whisper_local.storage.data_backup import _validate
         for old in (r'C:\Users\old\UserData', '/Users/old/UserData'):
             with self.subTest(old=old), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)

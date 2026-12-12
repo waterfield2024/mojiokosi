@@ -12,8 +12,8 @@ import wave
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from overlap import regions, plan, apply_reply, set_state
-from overlap_worker import read_pcm, distinct_streams
+from whisper_local.overlap.overlap import regions, plan, apply_reply, set_state
+from whisper_local.overlap.overlap_worker import read_pcm, distinct_streams
 
 
 def row(key, start, end, text='原文', speaker='speaker_00', **kwargs):
@@ -130,7 +130,7 @@ class AudioIntegrity(unittest.TestCase):
         self.assertTrue(distinct_streams(np.stack([a,b]),a+b))
 
     def test_history_plays_separated_audio_at_original_offset(self):
-        from history_audio import playback_target
+        from whisper_local.library.history_audio import playback_target
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);path=root/'.audio/separated/a.wav';path.parent.mkdir(parents=True);path.touch()
             data=row('a',10.5,11.5,separated_audio='.audio/separated/a.wav',separated_offset=10)
@@ -139,8 +139,8 @@ class AudioIntegrity(unittest.TestCase):
 
 class DisplayAndSettings(unittest.TestCase):
     def test_two_simultaneous_voices_survive_caption_timing(self):
-        from caption_timing import timed_segments
-        from overlap_captions import cues
+        from whisper_local.subtitles.caption_timing import timed_segments
+        from whisper_local.overlap.overlap_captions import cues
         rows=[row('a',0,4,'甲',overlap_group='g',overlap_separated=True),row('b',0,4,'乙',speaker='speaker_01',overlap_group='g',overlap_separated=True)]
         timed=timed_segments(rows)
         self.assertEqual(len(timed),2)
@@ -150,13 +150,13 @@ class DisplayAndSettings(unittest.TestCase):
         self.assertTrue(all(len(c['lines'])<=2 for c in result))
 
     def test_overlap_switch_defaults_on_and_persists_off(self):
-        from recording_settings import processing_preferences
+        from whisper_local.live.recording_settings import processing_preferences
         self.assertTrue(processing_preferences()['live_overlap'])
         self.assertFalse(processing_preferences({'live_overlap':False})['live_overlap'])
 
     def test_worker_queue_is_bounded_and_submission_does_not_load_models(self):
         from collections import deque
-        from overlap_service import OverlapService
+        from whisper_local.overlap.overlap_service import OverlapService
         service=OverlapService.__new__(OverlapService)
         service.pending=deque();service.active=None;service.failed=service.closed=False;service.capacity=2
         self.assertTrue(service.submit({'id':'a'}));self.assertTrue(service.submit({'id':'b'}))
@@ -167,8 +167,9 @@ class DisplayAndSettings(unittest.TestCase):
 class LiveIntegration(unittest.TestCase):
     def test_original_captions_arrive_before_async_patch_and_audio_stays_unchanged(self):
         import threading
-        import engine, realtime
-        from utterance_audio import AudioChunk
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
+        from whisper_local.live.utterance_audio import AudioChunk
         pcm=(np.sin(np.arange(64000)*.1)*4000).astype('<i2').tobytes()
         events=[];owned=[]
         class Capture:
@@ -203,7 +204,7 @@ class LiveIntegration(unittest.TestCase):
             with patch.object(engine,'RESULTS',folder/'results'),patch.object(realtime,'LoopbackCapture',Capture), \
                  patch.object(realtime,'SpeechGate',return_value=gate),patch.object(realtime,'LiveSpeakerProcess',return_value=speaker), \
                  patch.object(realtime,'live_recognizer_type',return_value=Mock(return_value=recognizer)), \
-                 patch('overlap_service.OverlapService',Service),patch('manual_corrections.apply_to_result',return_value=[]), \
+                 patch('whisper_local.overlap.overlap_service.OverlapService',Service),patch('whisper_local.corrections.manual_corrections.apply_to_result',return_value=[]), \
                  patch.object(engine,'cache_audio',side_effect=lambda path,target:str(path)), \
                  patch.object(engine,'emit',side_effect=lambda kind,**values:events.append(deepcopy(dict(kind=kind,**values)))):
                 realtime.run_live(dict(model='base',device={'name':'fixture'},live_diarize=True,live_overlap=True,

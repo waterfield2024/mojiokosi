@@ -15,8 +15,8 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'user-data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
-from transcript_history import organized_paragraphs, select_page, match_spans, preferences
-from recording_settings import settings_for, save_settings, load_settings
+from whisper_local.library.transcript_history import organized_paragraphs, select_page, match_spans, preferences
+from whisper_local.live.recording_settings import settings_for, save_settings, load_settings
 
 
 def rows(count):
@@ -151,10 +151,10 @@ class OrganizedReading(unittest.TestCase):
 
 class HistoryLiveControls(unittest.TestCase):
     def setUp(self):
-        from live_shortcut import LiveActionButton, LiveShortcut
+        from whisper_local.live.live_shortcut import LiveActionButton, LiveShortcut
         self.app = Mock(proc=None, operation=None, overlay=None, video_preview=None, data_transfer_active=False)
         self.app.root.tk.call.return_value = ''
-        with patch('live_shortcut.GlobalHotkey'):
+        with patch('whisper_local.live.live_shortcut.GlobalHotkey'):
             self.controller = self.app.live_shortcut = LiveShortcut(self.app)
         self.panel = Mock(app=self.app, live_action=None)
         self.panel.sync = lambda: LiveActionButton.sync(self.panel)
@@ -197,7 +197,7 @@ class HistoryLiveControls(unittest.TestCase):
         self.app.stop_live.assert_not_called()
 
     def test_caption_button_fits_next_to_captions_on_secondary_monitor(self):
-        from overlay_preferences import control_position
+        from whisper_local.subtitles.overlay_preferences import control_position
         area = {'rect': [-800, -100, 0, 500]}
         for caption in [(-750, 300, 700, 100), (-800, -100, 700, 100),
                         (-60, -100, 60, 600), (-800, -100, 40, 600)]:
@@ -215,7 +215,7 @@ class HistoryPreferences(unittest.TestCase):
             data.pop('history')
             data['version'] = 5
             path.write_text(json.dumps(data), 'utf-8')
-            with patch('recording_settings.settings_path', return_value=path):
+            with patch('whisper_local.live.recording_settings.settings_path', return_value=path):
                 restored = load_settings()
             self.assertEqual(restored['model'], 'haas-ja-v1.0')
             self.assertEqual(restored['mode'], 'window')
@@ -226,10 +226,10 @@ class HistoryPreferences(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
             data = settings_for('audio', {}, history={'visible': False, 'limit': 200, 'side': 'left'})
-            with patch('recording_settings.settings_path', return_value=folder / 'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path', return_value=folder / 'recording_settings.json'):
                 save_settings(data)
                 self.assertEqual(load_settings()['history'], data['history'])
-            from data_backup import _validate
+            from whisper_local.storage.data_backup import _validate
             self.assertEqual(_validate(folder, folder)['settings'], 1)
 
     def test_invalid_history_settings_rejected(self):
@@ -238,7 +238,7 @@ class HistoryPreferences(unittest.TestCase):
                 preferences(value)
 
     def test_history_window_position_can_be_saved(self):
-        from window_settings import validated
+        from whisper_local.ui.window_settings import validated
         geometry = {'x': 100, 'y': 50, 'size': [400, 660], 'device': 'monitor',
                     'rect': [0, 0, 1920, 1080], 'dpi': 96, 'maximized': False}
         self.assertEqual(validated({'version': 1, 'windows': {'history': geometry}})['windows']['history'], geometry)

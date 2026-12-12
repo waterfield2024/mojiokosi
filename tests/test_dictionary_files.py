@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from corrections import load_dictionary_file, load_settings, save_settings
+from whisper_local.corrections.corrections import load_dictionary_file, load_settings, save_settings
 
 
 class DictionaryFiles(unittest.TestCase):
@@ -44,7 +44,7 @@ class DictionaryFiles(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "export.json"
             original = save_settings({"rules": [{"before": "昔", "after": "以前"}]}, path)
-            with patch("corrections.os.replace", side_effect=OSError("disk unavailable")):
+            with patch("whisper_local.corrections.corrections.os.replace", side_effect=OSError("disk unavailable")):
                 with self.assertRaises(OSError):
                     save_settings({"rules": []}, path)
             self.assertEqual(load_dictionary_file(path), original)

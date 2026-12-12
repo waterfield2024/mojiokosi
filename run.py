@@ -5,13 +5,13 @@ import json
 from pathlib import Path
 import subprocess
 import sys
-from platform_support import IS_MAC, environment_python, tool_path
 
 ROOT = Path(__file__).resolve().parent
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
 def check_environment():
+    from whisper_local.system.platform_support import IS_MAC, tool_path
     import tkinter
     if IS_MAC:
         import sounddevice
@@ -21,7 +21,7 @@ def check_environment():
         import windows_capture
     import sherpa_onnx
     import torch
-    from whisper_hf_worker import whisper_classes
+    from whisper_local.recognition.whisper.whisper_hf_worker import whisper_classes
     whisper_classes()
     import transformers
     import yt_dlp
@@ -52,7 +52,8 @@ def main():
         from app_update import installation_lock, recover_pending
         with installation_lock(ROOT):
             recover_pending(ROOT)
-    from portable_runtime import repair_environment
+    from whisper_local.system.platform_support import IS_MAC, environment_python, tool_path
+    from whisper_local.setup.portable_runtime import repair_environment
     repair_environment(ROOT)
     python = environment_python(ROOT)
     if not python.is_file():
@@ -63,9 +64,9 @@ def main():
         check_environment()
         return 0
     if IS_MAC:
-        from setup_mac import main as setup
+        from whisper_local.setup.setup_mac import main as setup
     else:
-        from setup_local import main as setup
+        from whisper_local.setup.setup_local import main as setup
     setup(['--ensure'])
     packages = ('torch', 'transformers', 'pillow', 'sherpa-onnx') + (('sounddevice', 'pyobjc-framework-ScreenCaptureKit') if IS_MAC else ('PyAudioWPatch', 'windows-capture'))
     for package in packages:

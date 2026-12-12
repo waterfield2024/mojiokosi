@@ -14,11 +14,11 @@ os.environ['WHISPER_USER_DATA_DIR'] = str(Path(data.name)/'UserData')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(data.name)/'legacy')
 import tkinter as tk
 from app import App
-from live_shortcut import LiveShortcut
-from platform_support import IS_MAC, tool_path, torch_backends
-from mac_native import cocoa_window, monitors, displays
-from vertical_subtitles import font_at
-from video import caption_font, make_cues, write_ass
+from whisper_local.live.live_shortcut import LiveShortcut
+from whisper_local.system.platform_support import IS_MAC, tool_path, torch_backends
+from whisper_local.system.mac_native import cocoa_window, monitors, displays
+from whisper_local.subtitles.vertical_subtitles import font_at
+from whisper_local.video.video import caption_font, make_cues, write_ass
 
 assert IS_MAC
 assert torch_backends('auto', lambda: False) == ['mps', 'cpu']
@@ -76,7 +76,7 @@ with patch.object(App, 'preload_live_models'), patch.object(App, 'schedule_live_
 print('Native Mac GUI, fonts, monitors, overlay, history, settings, shortcut: OK')
 
 # Load and exercise a real model in the same persistent worker used by live mode.
-from whisper_hf_asr import WhisperHFRecognizer
+from whisper_local.recognition.whisper.whisper_hf_asr import WhisperHFRecognizer
 job = Path(data.name)/'recognition'
 job.mkdir()
 speech = job/'speech.aiff'
@@ -86,7 +86,7 @@ subprocess.run([str(tool_path('ffmpeg')), '-hide_banner', '-loglevel', 'error', 
                 '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', str(pcm)], check=True)
 import numpy as np
 import sherpa_onnx as so
-from speaker_memory import model_signature
+from whisper_local.speakers.speaker_memory import model_signature
 embedding = ROOT / 'models/speakers/embedding.onnx'
 assert model_signature(embedding) == '1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b'
 extractor = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(model=str(embedding)))
@@ -116,7 +116,7 @@ finally:
 print('Mac Whisper base worker load, Metal inference, silence recognition, close: OK')
 
 # Exercise the file route with the same user-selected boundaries as the main UI.
-from asr import transcribe
+from whisper_local.recognition.asr import transcribe
 for mode in ('timed', 'utterance'):
     file_job = job / ('file-' + mode)
     file_job.mkdir()
@@ -143,7 +143,7 @@ assert target.stat().st_size > 0
 print('Mac Japanese ASS subtitles -> MP4: OK')
 
 # The separator uses CPU in its background process, leaving Metal for live ASR.
-from overlap_model import Separator
+from whisper_local.overlap.overlap_model import Separator
 separator = Separator(ROOT/'models', print)
 separated = separator.separate(np.zeros(16000, dtype='float32'))
 assert separated.shape == (2, 16000) and np.isfinite(separated).all()

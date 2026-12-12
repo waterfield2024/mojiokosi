@@ -15,8 +15,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def check_dictionary_files(app, root, folder):
     from copy import deepcopy
     from tkinter import ttk
-    from corrections import load_dictionary_file, load_settings, save_settings
-    from correction_ui import DictionaryDialog
+    from whisper_local.corrections.corrections import load_dictionary_file, load_settings, save_settings
+    from whisper_local.corrections.correction_ui import DictionaryDialog
 
     original = deepcopy(app.correction_settings)
     base = {"version": 1, "auto_apply": True, "rules": [{"before": "旧表記", "after": "正しい表記"}]}
@@ -48,7 +48,7 @@ def check_dictionary_files(app, root, folder):
         root.update()
 
     def read_file(dialog, path):
-        with patch("correction_ui.filedialog.askopenfilename", return_value=str(path)):
+        with patch("whisper_local.corrections.correction_ui.filedialog.askopenfilename", return_value=str(path)):
             dialog.import_button.invoke()
         root.update()
 
@@ -56,7 +56,7 @@ def check_dictionary_files(app, root, folder):
     try:
         dialog.before.set(draft["before"])
         dialog.after_text.set(draft["after"])
-        with patch("correction_ui.filedialog.asksaveasfilename", return_value=str(export)):
+        with patch("whisper_local.corrections.correction_ui.filedialog.asksaveasfilename", return_value=str(export)):
             dialog.export_button.invoke()
         assert load_dictionary_file(export)["rules"] == base["rules"] + [draft]
         assert load_settings(app.correction_path) == base
@@ -71,15 +71,15 @@ def check_dictionary_files(app, root, folder):
                 assert button.winfo_ismapped()
                 assert button.winfo_rooty() + button.winfo_height() <= dialog.winfo_rooty() + dialog.winfo_height()
 
-        with patch("correction_ui.filedialog.asksaveasfilename", return_value=""):
+        with patch("whisper_local.corrections.correction_ui.filedialog.asksaveasfilename", return_value=""):
             dialog.export_button.invoke()
-        with patch("correction_ui.filedialog.asksaveasfilename", return_value=str(app.correction_path)), \
-                patch("correction_ui.messagebox.showerror") as error:
+        with patch("whisper_local.corrections.correction_ui.filedialog.asksaveasfilename", return_value=str(app.correction_path)), \
+                patch("whisper_local.corrections.correction_ui.messagebox.showerror") as error:
             dialog.export_button.invoke()
             error.assert_called_once()
         invalid = folder / "unrelated.json"
         invalid.write_text('{"segments":[]}', encoding="utf-8")
-        with patch("correction_ui.messagebox.showerror") as error:
+        with patch("whisper_local.corrections.correction_ui.messagebox.showerror") as error:
             read_file(dialog, invalid)
             error.assert_called_once()
         assert dialog.rules == base["rules"] and dialog.before.get() == draft["before"]
@@ -102,8 +102,8 @@ def check_dictionary_files(app, root, folder):
         choose(confirm, "入れ替える")
         assert not dialog.enabled.get()
         assert dialog.rules == load_dictionary_file(incoming)["rules"]
-        with patch("correction_ui.save_settings", side_effect=OSError("write failure")), \
-                patch("correction_ui.messagebox.showerror") as error:
+        with patch("whisper_local.corrections.correction_ui.save_settings", side_effect=OSError("write failure")), \
+                patch("whisper_local.corrections.correction_ui.messagebox.showerror") as error:
             dialog.save_button.invoke()
             error.assert_called_once()
         assert dialog.winfo_exists() and app.correction_settings == base
@@ -120,8 +120,8 @@ def check_dictionary_files(app, root, folder):
 
 
 def check_file_segmentation(app, root, folder):
-    from file_segmentation import load_settings, save_settings, preferences
-    from file_segmentation_ui import FileSegmentationControls
+    from whisper_local.recognition.file_segmentation import load_settings, save_settings, preferences
+    from whisper_local.recognition.file_segmentation_ui import FileSegmentationControls
     from tkinter import ttk
     original = (app.mode.get(), app.source.get(), app.file_segmentation_settings(), root.geometry())
     original_live = (app.live_chunk.get(), app.live_pause.get(), app.live_max_utterance.get())
@@ -209,8 +209,8 @@ def main():
         os.environ['WHISPER_USER_DATA_DIR'] = str(Path(temp) / 'UserData')
         os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(temp) / 'legacy')
         from app import App
-        from engine import RESULTS, save_result
-        from transcript_library_ui import TranscriptLibrary
+        from whisper_local.core.engine import RESULTS, save_result
+        from whisper_local.library.transcript_library_ui import TranscriptLibrary
 
         def save(name, title, lines, **last_segment):
             rows = [dict(start=12*i, end=12*i+2, speaker='speaker_0', text=text) for i, text in enumerate(lines)]
@@ -317,7 +317,7 @@ def main():
                 return pcm
 
             # Decode through the real player and FFmpeg, and capture its output before the hardware.
-            with patch('comparison_audio.WaveOutput') as device:
+            with patch('whisper_local.comparison.comparison_audio.WaveOutput') as device:
                 device.RATE = 48000
                 device.return_value.pending = ()
                 device.return_value.position.return_value = 0
@@ -572,8 +572,8 @@ def main():
             assert '大阪' in window.word.cget('values') and '京都' not in window.word.cget('values')
             assert '大阪で開催します。' in window.body.get('1.0', 'end')
 
-            from research_library import REASON_FILTERS, ResearchIndex, save_article
-            from research_ui import ResearchWindow
+            from whisper_local.library.research_library import REASON_FILTERS, ResearchIndex, save_article
+            from whisper_local.library.research_ui import ResearchWindow
             from tkinter import ttk
 
             def click_record(title):
@@ -606,7 +606,7 @@ def main():
                     assert titles == ['今回の会議', '以前の会議']
                     text = click_record('以前の会議')
                     assert '佐藤　00:00:24.000' in text and text.endswith('京都に戻ります。')
-                    from ui_theme import palette
+                    from whisper_local.ui.ui_theme import palette
                     for mode in ('dark', 'light'):
                         app.theme_controller.set_mode(mode)
                         root.update()
@@ -648,7 +648,7 @@ def main():
             assert research.table.set('0', '種類') == '記事' and research.table.set('0', '日付') == '2025-03-01'
             research.open_btn.invoke()
             assert '会場を決めました。' in research.detail.get('1.0', 'end')
-            with patch('research_ui.summarize', return_value='会議での発言です。 [2]'):
+            with patch('whisper_local.library.research_ui.summarize', return_value='会議での発言です。 [2]'):
                 research.ai_btn.invoke()
                 wait_for(lambda: research.ai_job is None and bool(research.detail.tag_ranges('ref_1')))
             ref = research.detail.tag_ranges('ref_1')[0]
@@ -824,7 +824,7 @@ def main():
                 research.next_btn.invoke()
                 assert '201～207 件' in research.status.get() and len(research.hits) == 7
                 assert research.next_btn.instate(['disabled']) and research.table.set('6', '番号') == '[207]'
-                with patch('research_ui.summarize', return_value='観測の報告です。 [207]') as summary:
+                with patch('whisper_local.library.research_ui.summarize', return_value='観測の報告です。 [207]') as summary:
                     research.ai_btn.invoke()
                     wait_for(lambda: research.ai_job is None and bool(research.detail.tag_ranges('ref_6')))
                     assert [item['id'] for item in summary.call_args.args[1]] == list(range(201, 208))
@@ -882,14 +882,14 @@ def main():
             research.question.insert(0, '2041年 値上げを見送った理由は？')
             research.kind.set('記事')
             research.hybrid.set(True)
-            from research_vectors import load_encoder
+            from whisper_local.library.research_vectors import load_encoder
             resume_vectors = threading.Event()
 
             def delayed_load(stopped):
                 assert resume_vectors.wait(30)
                 return load_encoder(stopped)
 
-            with patch('research_ui.load_encoder', side_effect=delayed_load):
+            with patch('whisper_local.library.research_ui.load_encoder', side_effect=delayed_load):
                 try:
                     research.search_btn.invoke()
                     wait_for(lambda: research.pages and research.pages['キーワード一致'].total == 302)
@@ -924,7 +924,7 @@ def main():
 
             # Close even before semantic matches return, then reopen from Saved Records.
             resume_vectors.clear()
-            with patch('research_ui.load_encoder', side_effect=delayed_load):
+            with patch('whisper_local.library.research_ui.load_encoder', side_effect=delayed_load):
                 try:
                     direct.invoke()
                     research = next(w for w in root.winfo_children() if isinstance(w, ResearchWindow))

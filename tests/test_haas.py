@@ -20,12 +20,12 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'user-data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
-import asr
-import haas_model
-from haas_asr import HaasRecognizer, transcribe_file
-from haas_decode import timed_result
-from recognition_models import HAAS_MODEL, HAAS_LABEL, FILE_MODELS, LIVE_MODELS, recognition_language
-from realtime_asr import LiveStopped
+from whisper_local.recognition import asr
+from whisper_local.recognition.haas import haas_model
+from whisper_local.recognition.haas.haas_asr import HaasRecognizer, transcribe_file
+from whisper_local.recognition.haas.haas_decode import timed_result
+from whisper_local.recognition.recognition_models import HAAS_MODEL, HAAS_LABEL, FILE_MODELS, LIVE_MODELS, recognition_language
+from whisper_local.live.realtime_asr import LiveStopped
 
 
 class HaasDownloads(unittest.TestCase):
@@ -34,7 +34,8 @@ class HaasDownloads(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.root = Path(self.folder.name)
         info = {'size': 4, 'sha256': hashlib.sha256(b'good').hexdigest()}
-        (self.root / 'haas_model_manifest.json').write_text(json.dumps(
+        (self.root / 'resources').mkdir()
+        (self.root / 'resources/haas_model_manifest.json').write_text(json.dumps(
             {'repo': 'author/model', 'revision': 'abc123', 'files': {'encoder.data': info}}))
         self.folder_model = self.root / 'models' / haas_model.FOLDER
         self.folder_model.mkdir(parents=True)
@@ -104,8 +105,8 @@ class HaasTiming(unittest.TestCase):
 
 class HaasIntegration(unittest.TestCase):
     def test_live_pipeline_publishes_and_saves_haas_captions(self):
-        import engine
-        import realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
 
         class Capture:
             def set_sensitivity(self, *args): pass
@@ -134,7 +135,7 @@ class HaasIntegration(unittest.TestCase):
                        'live_diarize': False, 'diarize': False, 'live_correct': False, 'context_correct': False}
             with patch.object(engine, 'RESULTS', Path(folder) / 'results'), patch.object(realtime, 'LoopbackCapture', Capture), \
                  patch.object(realtime, 'SpeechGate', return_value=Mock(warning='', intervals=lambda pcm: [(0, len(pcm)//2)])), \
-                 patch('haas_asr.HaasRecognizer', return_value=fake), patch.object(engine, 'emit', side_effect=lambda kind, **values: events.append({'kind': kind, **values})), \
+                 patch('whisper_local.recognition.haas.haas_asr.HaasRecognizer', return_value=fake), patch.object(engine, 'emit', side_effect=lambda kind, **values: events.append({'kind': kind, **values})), \
                  patch.object(engine, 'cache_audio', side_effect=lambda wav, _: str(wav)):
                 realtime.run_live(request, Path(folder))
             completed = next(event for event in events if event['kind'] == 'complete')
@@ -148,19 +149,19 @@ class HaasIntegration(unittest.TestCase):
             fake.close.assert_called_once()
 
     def test_file_dispatch_and_cpu_option_do_not_prepare_whisper(self):
-        with patch('haas_asr.transcribe_file', return_value={'device': 'CPU'}) as haas:
-            with patch('asr.ensure_model') as whisper:
+        with patch('whisper_local.recognition.haas.haas_asr.transcribe_file', return_value={'device': 'CPU'}) as haas:
+            with patch('whisper_local.recognition.asr.ensure_model') as whisper:
                 self.assertEqual(asr.transcribe('wav', HAAS_MODEL, 'en', 'hint', 'job', 'models', 'gpu')['device'], 'CPU')
         whisper.assert_not_called()
         self.assertEqual(haas.call_args.args[:6], ('wav', 'en', 'hint', 'job', 'models', 'gpu'))
 
     def test_live_preload_reuses_worker_until_model_changes(self):
-        from live_models import LiveModels
+        from whisper_local.live.live_models import LiveModels
         with tempfile.TemporaryDirectory() as folder:
             models = LiveModels(folder)
             fake = Mock()
             fake.proc.poll.return_value = None
-            with patch('haas_asr.HaasRecognizer', return_value=fake) as haas:
+            with patch('whisper_local.recognition.haas.haas_asr.HaasRecognizer', return_value=fake) as haas:
                 request = {'model': HAAS_MODEL, 'compute': 'gpu'}
                 one = models.recognizer_for(request, 'ja', '', lambda _: None, lambda: False)
                 models.park()
@@ -168,7 +169,7 @@ class HaasIntegration(unittest.TestCase):
                 self.assertIs(one, two)
                 haas.assert_called_once()
                 fake.transcribe.assert_called_once()  # first prepare only
-                with patch('granite_asr.GraniteRecognizer') as granite:
+                with patch('whisper_local.recognition.granite.granite_asr.GraniteRecognizer') as granite:
                     granite.return_value.proc.poll.return_value = None
                     models.recognizer_for({'model': 'granite-turboctc'}, 'auto', '', lambda _: None, lambda: False)
                     fake.close.assert_called_once()
@@ -201,7 +202,7 @@ class HaasIntegration(unittest.TestCase):
             fake.backend = 'haas-test/cpu'
             fake.transcribe.return_value = {'segments': [{'start': .1, 'end': .9, 'text': '声',
                                             'words': [{'word': '声', 'start': .1, 'end': .9}]}]}
-            with patch('haas_asr.HaasRecognizer', return_value=fake):
+            with patch('whisper_local.recognition.haas.haas_asr.HaasRecognizer', return_value=fake):
                 result = transcribe_file(source, 'ja', '', folder, folder, 'cpu', lambda _: None)
             self.assertEqual([r['start'] for r in result['segments']], [.1, 20.1, 40.1])
             self.assertEqual(result['segments'][-1]['words'][0]['end'], 40.9)
@@ -209,9 +210,9 @@ class HaasIntegration(unittest.TestCase):
             fake.close.assert_called_once()
 
     def test_settings_restore_haas_and_language_is_japanese(self):
-        from recording_settings import load_settings, save_settings, settings_for
+        from whisper_local.live.recording_settings import load_settings, save_settings, settings_for
         with tempfile.TemporaryDirectory() as folder:
-            with patch('recording_settings.settings_path', return_value=Path(folder) / 'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path', return_value=Path(folder) / 'recording_settings.json'):
                 save_settings(settings_for('audio', {}, model=HAAS_MODEL))
                 self.assertEqual(load_settings()['model'], HAAS_MODEL)
         self.assertEqual(FILE_MODELS[HAAS_LABEL], HAAS_MODEL)

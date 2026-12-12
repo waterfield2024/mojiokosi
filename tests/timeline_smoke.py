@@ -5,9 +5,9 @@ import subprocess
 import time
 from unittest.mock import patch
 
-from engine import save_result, subtitle_text
-from platform_support import tool_path
-from video import run_render_job
+from whisper_local.core.engine import save_result, subtitle_text
+from whisper_local.system.platform_support import tool_path
+from whisper_local.video.video import run_render_job
 
 
 def check_timeline(app, folder, errors):

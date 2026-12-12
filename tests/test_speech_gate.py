@@ -21,7 +21,7 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty')
 
-import speech_gate as sg
+from whisper_local.recognition import speech_gate as sg
 
 
 def tone(seconds=1, volume=.02):
@@ -94,7 +94,7 @@ class SpeechEvidence(unittest.TestCase):
         self.assertEqual(sg.keep_spoken_rows([spoken, invented], [(3000, 7000)]), [spoken])
 
     def test_silent_speaker_part_never_calls_asr(self):
-        import realtime
+        from whisper_local.live import realtime
         recognizer = Mock()
         parts = [{'start': 0., 'end': 1., 'speaker': 'a'}, {'start': 1., 'end': 2., 'speaker': 'b'}]
         recognizer.transcribe.return_value = {'segments': [{'start': .1, 'end': .3, 'text': 'ん'}]}
@@ -129,8 +129,8 @@ class SpeechDownload(unittest.TestCase):
 
 class LiveSilencePipeline(unittest.TestCase):
     def test_filtered_chunks_keep_recording_and_timing_with_noise_on_or_off(self):
-        import engine
-        import realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
         for noise_on in (False, True):
             with self.subTest(noise_on=noise_on), tempfile.TemporaryDirectory() as temp:
                 folder = Path(temp)
@@ -164,7 +164,7 @@ class LiveSilencePipeline(unittest.TestCase):
                            'live_diarize':False, 'diarize':False, 'context_correct':False}
                 with patch.object(engine,'RESULTS',folder/'results'), patch.object(realtime,'LoopbackCapture',Capture), \
                      patch.object(realtime,'SpeechGate',return_value=gate), \
-                     patch('live_noise.LiveNoiseReducer',return_value=reducer), \
+                     patch('whisper_local.noise.live_noise.LiveNoiseReducer',return_value=reducer), \
                      patch.object(realtime,'live_recognizer_type',return_value=Mock(return_value=recognizer)), \
                      patch.object(realtime,'next_live_chunk',side_effect=[(0,16000,0),(16000,32000,16000),(32000,48000,32000),None]), \
                      patch.object(engine,'cache_audio',side_effect=lambda wav,_:str(wav)), \

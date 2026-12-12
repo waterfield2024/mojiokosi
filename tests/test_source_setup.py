@@ -16,14 +16,14 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'user-data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
-import asr
-import setup_local
-import speaker_model
+from whisper_local.recognition import asr
+from whisper_local.setup import setup_local
+from whisper_local.speakers import speaker_model
 
 
 class Downloads(unittest.TestCase):
     def test_speaker_exports_share_existing_profiles_and_are_cached_offline(self):
-        from speaker_memory import match_samples, model_signature
+        from whisper_local.speakers.speaker_memory import match_samples, model_signature
         old, new = b'old producer + weights', b'new producer + weights'
         digests = tuple(hashlib.sha256(data).hexdigest() for data in (old, new))
         with tempfile.TemporaryDirectory() as folder, \
@@ -102,7 +102,7 @@ class SourceRecognition(unittest.TestCase):
     def test_file_skips_native_model_when_not_installed(self):
         with patch.object(asr, 'native_backends', return_value=[]), patch.object(asr, 'ensure_model') as native:
             fake = Mock(return_value={'segments': [], 'device': 'CPU'})
-            with patch('whisper_hf_file.transcribe_file', fake):
+            with patch('whisper_local.recognition.whisper.whisper_hf_file.transcribe_file', fake):
                 result = asr.transcribe('audio.wav', 'base', 'ja', 'hint', 'job', 'models', 'cpu')
             native.assert_not_called()
             self.assertEqual(fake.call_args.args[:6], ('audio.wav', 'base', 'ja', 'hint', 'job', 'cpu'))
@@ -110,16 +110,16 @@ class SourceRecognition(unittest.TestCase):
 
     def test_comparison_prepares_hf_model(self):
         with patch.object(asr, 'native_backends', return_value=[]), patch.object(asr, 'ensure_model') as native:
-            with patch('whisper_hf_model.ensure_whisper_hf', return_value='prepared') as hf:
+            with patch('whisper_local.recognition.whisper.whisper_hf_model.ensure_whisper_hf', return_value='prepared') as hf:
                 self.assertEqual(asr.prepare_whisper_model('turbo', 'models'), 'prepared')
             native.assert_not_called()
             self.assertEqual(hf.call_args.args[:2], ('turbo', 'models'))
 
     def test_live_starts_hf_directly_without_native_download(self):
-        from realtime_asr import LiveRecognizer
+        from whisper_local.live.realtime_asr import LiveRecognizer
         with tempfile.TemporaryDirectory() as folder:
-            with patch.object(asr, 'native_backends', return_value=[]), patch('realtime_asr.CppLiveRecognizer') as native:
-                with patch('whisper_hf_asr.WhisperHFRecognizer') as hf:
+            with patch.object(asr, 'native_backends', return_value=[]), patch('whisper_local.live.realtime_asr.CppLiveRecognizer') as native:
+                with patch('whisper_local.recognition.whisper.whisper_hf_asr.WhisperHFRecognizer') as hf:
                     recognizer = LiveRecognizer('base', 'ja', '', 'cpu', folder, lambda _: None)
                     self.assertTrue(recognizer.compatible)
                     self.assertEqual(recognizer.native_failures, [])
@@ -132,11 +132,11 @@ class SourceRecognition(unittest.TestCase):
             asr.native_backends('unknown')
 
     def test_new_user_context_correction_is_optional(self):
-        from context_ai import load_settings
+        from whisper_local.corrections.context_ai import load_settings
         self.assertFalse(load_settings(Path(DATA.name) / 'missing-context.json')['auto_apply'])
 
     def test_new_live_user_does_not_require_ollama(self):
-        from recording_settings import processing_preferences
+        from whisper_local.live.recording_settings import processing_preferences
         preferences = processing_preferences({}, context_default=False)
         self.assertFalse(preferences['live_correct'])
         self.assertFalse(preferences['context_correct'])

@@ -11,8 +11,8 @@ from unittest.mock import Mock, patch
 import wave
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import live_organization as organize
-from live_context import apply_changes
+from whisper_local.corrections import live_organization as organize
+from whisper_local.corrections.live_context import apply_changes
 
 
 def row(key, text, start=0, end=1, speaker='a'):
@@ -22,7 +22,7 @@ def row(key, text, start=0, end=1, speaker='a'):
 
 class Organization(unittest.TestCase):
     def setUp(self):
-        self.memory = patch('live_context.filter_change', side_effect=lambda a, b: (b, 0))
+        self.memory = patch('whisper_local.corrections.live_context.filter_change', side_effect=lambda a, b: (b, 0))
         self.memory.start()
         self.addCleanup(self.memory.stop)
 
@@ -88,7 +88,7 @@ class Organization(unittest.TestCase):
         self.assertEqual(len(organize.snapshot(data, {})['targets']), 1)
 
     def test_ai_full_rows_are_validated_and_invented_words_rejected(self):
-        import context_ai
+        from whisper_local.corrections import context_ai
         data = {'segments': [row('1', '今日は。'), row('2', '1.5時間です', 1, 2)]}
         request = organize.snapshot(data, {})
         answer = {'message': {'content': json.dumps({'rows': [{'id': 0, 'text': '今日は'},
@@ -114,8 +114,9 @@ class Organization(unittest.TestCase):
             self.assertEqual(data, before)
 
     def test_undo_restores_word_timing_and_remembers_rejected_punctuation(self):
-        import context_ai, correction_memory
-        with tempfile.TemporaryDirectory() as tmp, patch('correction_memory.memory_path', return_value=Path(tmp)/'memory.json'):
+        from whisper_local.corrections import context_ai
+        from whisper_local.corrections import correction_memory
+        with tempfile.TemporaryDirectory() as tmp, patch('whisper_local.corrections.correction_memory.memory_path', return_value=Path(tmp)/'memory.json'):
             data = {'segments': [row('1', '今日は。'), row('2', '天気です', 1, 2)]}
             words = deepcopy(data['segments'][0]['words'])
             records = apply_changes(data, organize.boundary_changes(data))
@@ -127,7 +128,7 @@ class Organization(unittest.TestCase):
             self.assertEqual(data['segments'][0]['text'], '今日は')
 
     def test_overlap_normalizes_punctuation_only_at_repeated_audio_boundary(self):
-        from realtime import live_rows, RATE
+        from whisper_local.live.realtime import live_rows, RATE
         previous = [row('0', '今日は、いい天気', 0, 2)]
         result = {'segments': [dict(start=0, end=2, text='今日はいい天気なので散歩します')]}
         trimmed = live_rows(result, RATE, 3*RATE, 2*RATE, previous, speaker='a')
@@ -140,7 +141,9 @@ class Organization(unittest.TestCase):
         self.assertEqual(organize.overlap_prefix('値は1.5です', '値は15ですそして続きます'), '値は15ですそして続きます')
 
     def test_slow_ai_response_keeps_worker_available_for_following_speech(self):
-        import context_ai, live_context, local_ai_runtime
+        from whisper_local.corrections import context_ai
+        from whisper_local.corrections import live_context
+        from whisper_local.corrections import local_ai_runtime
         requests = [{'compute': 'cpu'}, {'task': 'organize', 'session': 'one'}, {'task': 'organize', 'session': 'two'}]
         output = io.StringIO()
         with patch('sys.stdin', io.StringIO('\n'.join(json.dumps(r) for r in requests)+'\n')), \
@@ -156,14 +159,14 @@ class Organization(unittest.TestCase):
         self.assertEqual(events[2]['session'], 'two')
 
     def test_default_on_and_saved_off_survive_backup_validation(self):
-        from recording_settings import processing_preferences, settings_for, save_settings, load_settings
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences, settings_for, save_settings, load_settings
+        from whisper_local.storage.data_backup import _validate
         self.assertTrue(processing_preferences({})['live_organize'])
         for invalid in (None, 1, 'on'):
             with self.assertRaises(ValueError): processing_preferences({'live_organize': invalid})
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            with patch('recording_settings.settings_path', return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path', return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio', {}, processing={'live_organize': False}))
                 self.assertFalse(load_settings()['processing']['live_organize'])
                 self.assertEqual(_validate(folder, folder)['settings'], 1)
@@ -171,8 +174,11 @@ class Organization(unittest.TestCase):
 
 class LivePipeline(unittest.TestCase):
     def test_stream_preview_original_audio_stop_cleanup_and_durable_review(self):
-        import context_ai, engine, live_context, realtime
-        from utterance_audio import AudioChunk
+        from whisper_local.corrections import context_ai
+        from whisper_local.core import engine
+        from whisper_local.corrections import live_context
+        from whisper_local.live import realtime
+        from whisper_local.live.utterance_audio import AudioChunk
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp).resolve()
             source = b'\x01\x02' * (3 * realtime.RATE)
@@ -226,7 +232,7 @@ class LivePipeline(unittest.TestCase):
                  patch.object(realtime, 'next_live_chunk', side_effect=chunks), \
                  patch.object(live_context, 'LiveProofreader', return_value=proofreader), \
                  patch.object(live_context, 'filter_change', side_effect=lambda a,b:(b,0)), \
-                 patch('manual_corrections.apply_to_result', return_value=[]), \
+                 patch('whisper_local.corrections.manual_corrections.apply_to_result', return_value=[]), \
                  patch.object(engine, 'cache_audio', side_effect=lambda wav, target: str(wav)), \
                  patch.object(engine, 'emit', side_effect=lambda kind,**kw:events.append(deepcopy(dict(kind=kind,**kw)))):
                 realtime.run_live(request, folder)

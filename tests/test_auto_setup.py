@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import setup_local as setup
+from whisper_local.setup import setup_local as setup
 
 
 class SetupReadiness(unittest.TestCase):
@@ -22,11 +22,11 @@ class SetupReadiness(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('# fixture\n', 'utf-8')
-        (self.root / 'requirements-lock.txt').write_text('einops==0.8.1\n', 'utf-8')
-        (self.root / 'whisper_hf_manifest.json').write_text(json.dumps({'base': {'files': {'model.safetensors': {}}}}), 'utf-8')
+        (self.root / 'requirements/requirements-lock.txt').write_text('einops==0.8.1\n', 'utf-8')
+        (self.root / 'resources/whisper_hf_manifest.json').write_text(json.dumps({'base': {'files': {'model.safetensors': {}}}}), 'utf-8')
         self.versions = {'torch': setup.TORCH_VERSION + '+cpu', 'torchaudio': setup.TORCHAUDIO_VERSION + '+cpu', 'einops': '0.8.1'}
         self.addCleanup(patch.stopall)
-        patch('setup_local.importlib.metadata.version', side_effect=lambda name: self.versions[name]).start()
+        patch('whisper_local.setup.setup_local.importlib.metadata.version', side_effect=lambda name: self.versions[name]).start()
         for name in setup.required_assets('base', True, self.root):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -41,11 +41,11 @@ class SetupReadiness(unittest.TestCase):
     def test_dependency_update_and_missing_package_require_setup(self):
         self.versions['einops'] = '0.7.0'
         self.assertFalse(setup.setup_ready(self.root))
-        with patch('setup_local.importlib.metadata.version', side_effect=importlib.metadata.PackageNotFoundError):
+        with patch('whisper_local.setup.setup_local.importlib.metadata.version', side_effect=importlib.metadata.PackageNotFoundError):
             self.assertFalse(setup.setup_ready(self.root))
 
     def test_changed_manifest_requires_setup(self):
-        (self.root / 'requirements-lock.txt').write_text('einops==0.8.2\n', 'utf-8')
+        (self.root / 'requirements/requirements-lock.txt').write_text('einops==0.8.2\n', 'utf-8')
         self.assertFalse(setup.setup_ready(self.root))
 
     def test_truncated_or_missing_model_requires_setup(self):
@@ -135,7 +135,7 @@ class SetupFlow(unittest.TestCase):
 
     def test_ready_start_does_not_probe_gpu_or_reinstall(self):
         self.args.ensure = True
-        with patch('setup_local.subprocess.run', return_value=Mock(returncode=0)):
+        with patch('whisper_local.setup.setup_local.subprocess.run', return_value=Mock(returncode=0)):
             setup.install(self.args)
         self.gpu.assert_not_called()
         self.install_torch.assert_not_called()

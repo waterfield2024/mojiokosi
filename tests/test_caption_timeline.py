@@ -1,9 +1,9 @@
 from copy import deepcopy
 import unittest
 
-from caption_timeline import CaptionTrack, dragged_interval
-from caption_timing import validate_change
-from engine import subtitle_text, transcript_file_text
+from whisper_local.subtitles.caption_timeline import CaptionTrack, dragged_interval
+from whisper_local.subtitles.caption_timing import validate_change
+from whisper_local.core.engine import subtitle_text, transcript_file_text
 
 
 def row(a, b, text='発言', **extra):

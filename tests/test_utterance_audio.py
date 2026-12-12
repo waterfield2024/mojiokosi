@@ -17,8 +17,8 @@ DATA=tempfile.TemporaryDirectory(prefix='whisper-utterance-tests-')
 for key in list(os.environ):
     if key.upper().startswith('WHISPER_'):del os.environ[key]
 os.environ.update(WHISPER_USER_DATA_DIR=str(Path(DATA.name)/'data'),WHISPER_LEGACY_DATA_DIR=str(Path(DATA.name)/'empty'))
-from utterance_audio import AudioChunk,UtteranceChunker,RATE
-from realtime import next_live_chunk
+from whisper_local.live.utterance_audio import AudioChunk,UtteranceChunker,RATE
+from whisper_local.live.realtime import next_live_chunk
 
 
 def voice(seconds):return b'\x00\x10'*round(seconds*RATE)
@@ -92,14 +92,14 @@ class UtteranceBoundaries(unittest.TestCase):
         self.assertIsNone(next_live_chunk(q,pending,8*RATE))
 
     def test_settings_default_and_legacy_choice_saved_and_backed_up(self):
-        from recording_settings import processing_preferences,save_settings,load_settings,settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences,save_settings,load_settings,settings_for
+        from whisper_local.storage.data_backup import _validate
         self.assertEqual(processing_preferences({'chunk_seconds':5})['segmentation'],'utterance')
         for value in (False,None,[],{},'unknown'):
             with self.assertRaises(ValueError):processing_preferences({'segmentation':value})
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
-            with patch('recording_settings.settings_path',return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path',return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio',{},processing={'segmentation':'timed','chunk_seconds':3}))
                 saved=load_settings()['processing']
                 self.assertEqual((saved['segmentation'],saved['chunk_seconds']),('timed',3))
@@ -108,7 +108,7 @@ class UtteranceBoundaries(unittest.TestCase):
 
 class SpeakerPreview(unittest.TestCase):
     def test_preview_rolls_back_tracker_and_voice_samples_even_on_failure(self):
-        from live_speakers import LiveDiarizer
+        from whisper_local.speakers.live_speakers import LiveDiarizer
         worker=LiveDiarizer.__new__(LiveDiarizer)
         worker.tracker={'speaker_0':1};worker.samples={'speaker_0':{'seconds':3}}
         original_tracker,original_samples=worker.tracker,worker.samples
@@ -128,7 +128,7 @@ class SpeakerPreview(unittest.TestCase):
 class CaptureFinalization(unittest.TestCase):
     def test_capture_finalizes_stop_and_device_failure_in_selected_mode(self):
         import numpy as np
-        from realtime_audio import LoopbackCapture
+        from whisper_local.live.realtime_audio import LoopbackCapture
         for mode,disconnect in (('utterance',False),('utterance',True),('timed',False)):
             with self.subTest(mode=mode,disconnect=disconnect),tempfile.TemporaryDirectory() as tmp:
                 output=Path(tmp)/'source.wav';chunks=queue.Queue();stopped=[False]
@@ -147,7 +147,7 @@ class CaptureFinalization(unittest.TestCase):
                 module=SimpleNamespace(PyAudio=Driver,paInputOverflow=1,paComplete=1,paContinue=0,paFloat32=1)
                 capture=LoopbackCapture({'index':0,'name':'fixture'},output,chunks,lambda:stopped[0])
                 capture.set_segmentation(mode)
-                with patch.dict(sys.modules,{'pyaudiowpatch':module}),patch('speech_gate.SpeechActivity',return_value=Mock(warning='',feed=Mock(return_value=None))):
+                with patch.dict(sys.modules,{'pyaudiowpatch':module}),patch('whisper_local.recognition.speech_gate.SpeechActivity',return_value=Mock(warning='',feed=Mock(return_value=None))):
                     capture.run()
                 self.assertTrue(capture.done.is_set() and capture.ready.is_set(),capture.error)
                 chunk=chunks.get_nowait()
@@ -160,7 +160,8 @@ class CaptureFinalization(unittest.TestCase):
 
 class UtterancePipeline(unittest.TestCase):
     def test_stop_during_capture_preparation_is_not_reported_as_device_error(self):
-        import engine,realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp);events=[]
             class Capture:
@@ -186,7 +187,8 @@ class UtterancePipeline(unittest.TestCase):
             recognizer.transcribe.assert_not_called()
 
     def test_previews_are_never_saved_learned_or_reused_as_context(self):
-        import engine,realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp);source=voice(7);events=[];hints=[];speaker_requests=[];capture_options={}
             class Capture:
@@ -224,7 +226,7 @@ class UtterancePipeline(unittest.TestCase):
                  patch.object(realtime,'live_recognizer_type',return_value=Mock(return_value=recognizer)), \
                  patch.object(engine,'emit',side_effect=lambda kind,**kw:events.append(dict(kind=kind,**kw))), \
                  patch.object(engine,'cache_audio',side_effect=lambda wav,_:str(wav)), \
-                 patch('manual_corrections.apply_to_result',return_value=[]) as learned:
+                 patch('whisper_local.corrections.manual_corrections.apply_to_result',return_value=[]) as learned:
                 realtime.run_live(request,folder)
             result=json.loads(Path(next(e['result_path'] for e in events if e['kind']=='complete')).read_text('utf-8'))
             self.assertFalse(result['live_incomplete'],result.get('live_error'))

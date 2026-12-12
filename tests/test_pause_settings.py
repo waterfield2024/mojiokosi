@@ -12,8 +12,8 @@ DATA=tempfile.TemporaryDirectory(prefix='whisper-pause-tests-')
 for key in list(os.environ):
     if key.upper().startswith('WHISPER_'):del os.environ[key]
 os.environ.update(WHISPER_USER_DATA_DIR=str(Path(DATA.name)/'data'),WHISPER_LEGACY_DATA_DIR=str(Path(DATA.name)/'empty'))
-from utterance_audio import UtteranceChunker,PAUSE_CHOICES,read_pause_control,RATE
-from realtime_audio import LoopbackCapture,Chunker
+from whisper_local.live.utterance_audio import UtteranceChunker,PAUSE_CHOICES,read_pause_control,RATE
+from whisper_local.live.realtime_audio import LoopbackCapture,Chunker
 
 
 def voice(seconds):return b'\x00\x10'*round(seconds*RATE)
@@ -95,15 +95,15 @@ class PauseSettings(unittest.TestCase):
             self.assertEqual(len(chunks),1)
 
     def test_defaults_roundtrip_and_backup_validation(self):
-        from recording_settings import processing_preferences,save_settings,load_settings,settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences,save_settings,load_settings,settings_for
+        from whisper_local.storage.data_backup import _validate
         self.assertEqual(processing_preferences({})['pause_seconds'],.7)
         for value in PAUSE_CHOICES:self.assertEqual(processing_preferences({'pause_seconds':value})['pause_seconds'],value)
         for bad in (False,None,{},[],'.7',0,4.,float('nan'),float('inf')):
             with self.assertRaises(ValueError):processing_preferences({'pause_seconds':bad})
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
-            with patch('recording_settings.settings_path',return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path',return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio',{},processing={'pause_seconds':1.5}))
                 self.assertEqual(load_settings()['processing']['pause_seconds'],1.5)
                 self.assertEqual(_validate(folder,folder)['settings'],1)

@@ -18,4 +18,5 @@ for package in python@3.12 python-tk@3.12 ffmpeg-full node ollama; do
   fi
 done
 python="$(brew --prefix python@3.12)/bin/python3.12"
-"$python" -X utf8 setup_mac.py "$@"
+"$python" -X utf8 app_update.py --recover "$PWD"
+"$python" -X utf8 -m whisper_local.setup.setup_mac "$@"

@@ -13,8 +13,8 @@ DATA=tempfile.TemporaryDirectory(prefix='whisper-limit-tests-')
 for key in list(os.environ):
     if key.upper().startswith('WHISPER_'):del os.environ[key]
 os.environ.update(WHISPER_USER_DATA_DIR=str(Path(DATA.name)/'data'),WHISPER_LEGACY_DATA_DIR=str(Path(DATA.name)/'empty'))
-from utterance_audio import UtteranceChunker,MAX_CHOICES,read_limit_control,RATE
-from realtime_audio import LoopbackCapture,Chunker
+from whisper_local.live.utterance_audio import UtteranceChunker,MAX_CHOICES,read_limit_control,RATE
+from whisper_local.live.realtime_audio import LoopbackCapture,Chunker
 
 
 def voice(seconds):return b'\x00\x10'*round(seconds*RATE)
@@ -108,13 +108,13 @@ class UtteranceLimit(unittest.TestCase):
             self.assertEqual(chunks,[(0,2*RATE,0)])
 
     def test_default_settings_roundtrip_and_backup(self):
-        from recording_settings import processing_preferences,save_settings,load_settings,settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences,save_settings,load_settings,settings_for
+        from whisper_local.storage.data_backup import _validate
         self.assertEqual(processing_preferences({})['max_utterance_seconds'],12)
         for value in MAX_CHOICES:
             with tempfile.TemporaryDirectory() as tmp:
                 folder=Path(tmp)
-                with patch('recording_settings.settings_path',return_value=folder/'recording_settings.json'):
+                with patch('whisper_local.live.recording_settings.settings_path',return_value=folder/'recording_settings.json'):
                     save_settings(settings_for('audio',{},processing={'max_utterance_seconds':value,'pause_seconds':1.5}))
                     saved=load_settings()['processing']
                     self.assertEqual(saved['max_utterance_seconds'],value)

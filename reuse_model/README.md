@@ -19,6 +19,6 @@ extension or host compiler is installed. CPU reference code exists for numerical
 verification, while the application's enhancement feature requires CUDA.
 
 The original 9.6M-parameter weights are downloaded separately and verified with
-the SHA-256 in `reuse_assets.py`; they are not included in this repository.
+the SHA-256 in `whisper_local/noise/reuse_assets.py`; they are not included in this repository.
 This is a local Windows adaptation, not an official NVIDIA Windows distribution.
 It uses the regular NemotronLabs RE-USE model, not `Real-time_RE-USE`.

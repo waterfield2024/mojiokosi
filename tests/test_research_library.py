@@ -13,10 +13,10 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 from janome.tokenizer import Tokenizer
-from research_library import (Passage, ResearchIndex, ResearchSession, Source, collect_sources, import_text, question_dates,
+from whisper_local.library.research_library import (Passage, ResearchIndex, ResearchSession, Source, collect_sources, import_text, question_dates,
                               save_article, summarize)
-from transcript_library import load_records
-from research_vectors import DIMENSION
+from whisper_local.library.transcript_library import load_records
+from whisper_local.library.research_vectors import DIMENSION
 
 
 class ResearchTests(unittest.TestCase):
@@ -25,7 +25,7 @@ class ResearchTests(unittest.TestCase):
         cls.tokenizer = Tokenizer()
 
     def test_search_worker_skips_optional_sentencepiece_even_when_installed(self):
-        from research_vectors import _serve
+        from whisper_local.library.research_vectors import _serve
         connection = MagicMock()
         connection.recv.side_effect = EOFError
         with tempfile.TemporaryDirectory() as temp, patch.dict(sys.modules), patch.object(sys, 'path', [temp, *sys.path]):
@@ -37,7 +37,7 @@ class ResearchTests(unittest.TestCase):
                 if importlib.util.find_spec('sentencepiece') is not None:
                     __import__('sentencepiece')
 
-            with patch('research_vectors.JapaneseEncoder', side_effect=load_model):
+            with patch('whisper_local.library.research_vectors.JapaneseEncoder', side_effect=load_model):
                 _serve(connection, Path(temp))
             connection.send.assert_called_once_with((True, None))
 
@@ -99,7 +99,7 @@ class ResearchTests(unittest.TestCase):
                 ResearchIndex(db, self.tokenizer).sync({'a': src})
             with closing(sqlite3.connect(filename)) as db:
                 index = ResearchIndex(db, self.tokenizer)
-                with patch('research_library.terms', side_effect=AssertionError('unchanged source reindexed')):
+                with patch('whisper_local.library.research_library.terms', side_effect=AssertionError('unchanged source reindexed')):
                     index.sync({'a': src})
                 self.assertEqual(index.search('医師')[0], [('a', 0)])
                 self.assertEqual(index.search_with_reasons('医師')[0], [('a', 0, 'キーワード一致')])
@@ -291,7 +291,7 @@ class ResearchTests(unittest.TestCase):
                             self.assertEqual(days, sorted(days, reverse=order == '新しい順'))
 
     def test_full_text_available_while_model_loads_and_after_failure(self):
-        from research_ui import index_worker
+        from whisper_local.library.research_ui import index_worker
         requests, events = queue.Queue(), queue.Queue()
         stop, release = threading.Event(), threading.Event()
 
@@ -306,7 +306,7 @@ class ResearchTests(unittest.TestCase):
                 if action == kind:
                     return value
 
-        with tempfile.TemporaryDirectory() as temp, patch('research_ui.load_encoder', side_effect=offline):
+        with tempfile.TemporaryDirectory() as temp, patch('whisper_local.library.research_ui.load_encoder', side_effect=offline):
             root = Path(temp) / 'transcripts'
             key = save_article(root, 'お知らせ', '', '', '予算について相談します。')
             worker = threading.Thread(target=index_worker, args=(root, ([], 0), requests, events, stop))
@@ -334,7 +334,7 @@ class ResearchTests(unittest.TestCase):
     def test_ai_only_displays_locally_verifiable_citations(self):
         items = [{'citations': [1], 'answer': '100万円を予定。'},
                  {'citations': [1, 2], 'answer': '存在しない資料を参照。'}]
-        with patch('context_ai.ensure_model'), patch('context_ai.local_request',
+        with patch('whisper_local.corrections.context_ai.ensure_model'), patch('whisper_local.corrections.context_ai.local_request',
                 return_value={'message': {'content': json.dumps({'items': items})}}):
             answer = summarize('予算は？', [{'id': 1, 'text': '予算は100万円。', 'date': '2024-03-01',
                                            'title': '会議', 'location': '佐藤'}])

@@ -5,10 +5,10 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from app_jobs import JobControls, completion_status, should_review
-from manual_corrections import prepare_edit, learn_edit
-from realtime_events import LiveEventHandlers
-from video_source_ui import choose_mp4_output, preview_source
+from whisper_local.ui.app_jobs import JobControls, completion_status, should_review
+from whisper_local.corrections.manual_corrections import prepare_edit, learn_edit
+from whisper_local.live.realtime_events import LiveEventHandlers
+from whisper_local.video.video_source_ui import choose_mp4_output, preview_source
 
 
 class JobTests(unittest.TestCase):
@@ -48,10 +48,10 @@ class JobTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp) / 'record'
             folder.mkdir()
-            media = Path(temp) / 'video.mp4'
+            media = Path(temp) / 'whisper_local.video.video.mp4'
             media.touch()
             result = {'source': str(media)}
-            with patch('video_source_ui.choose_video_source', return_value=None) as choose:
+            with patch('whisper_local.video.video_source_ui.choose_video_source', return_value=None) as choose:
                 self.assertIsNone(preview_source(None, result, folder, ''))
                 draft, selected = preview_source(None, result, folder, str(media))
             choose.assert_called_once()
@@ -60,7 +60,7 @@ class JobTests(unittest.TestCase):
 
     def test_output_dialog_rejects_original_and_accepts_cancel(self):
         preview = SimpleNamespace(result={}, folder=Path.cwd(), source=Path.cwd() / 'original.mp4')
-        with patch('video_source_ui.filedialog.asksaveasfilename', side_effect=['', str(preview.source)]):
+        with patch('whisper_local.video.video_source_ui.filedialog.asksaveasfilename', side_effect=['', str(preview.source)]):
             self.assertIsNone(choose_mp4_output(preview))
             with self.assertRaisesRegex(ValueError, '元動画'):
                 choose_mp4_output(preview)
@@ -84,7 +84,7 @@ class LiveEditsTests(unittest.TestCase):
         self.assertTrue(self.app.handle_live_event({'kind': 'live_corrections', 'records': [self.change]}))
 
     def test_async_changes_never_replace_manual_edits_or_a_different_speaker(self):
-        with patch('correction_memory.filter_change') as check:
+        with patch('whisper_local.corrections.correction_memory.filter_change') as check:
             self.app.result_data['live_text_edits'] = {'one': {'text': self.row['text']}}
             self.send()
             self.app.result_data = {}
@@ -94,7 +94,7 @@ class LiveEditsTests(unittest.TestCase):
         self.assertEqual(self.row['text'], '政党な理由')
 
     def test_undo_protection_is_saved_and_duplicate_reply_is_ignored(self):
-        with patch('correction_memory.filter_change', return_value=('', True)):
+        with patch('whisper_local.corrections.correction_memory.filter_change', return_value=('', True)):
             self.send()
             self.send()
         self.app.persist_edits.assert_called_once()
@@ -104,7 +104,7 @@ class LiveEditsTests(unittest.TestCase):
         self.app.overlay.update_text.assert_not_called()
 
     def test_accepted_correction_updates_subtitles_and_keeps_original(self):
-        with patch('correction_memory.filter_change', return_value=('', False)):
+        with patch('whisper_local.corrections.correction_memory.filter_change', return_value=('', False)):
             self.send()
         self.assertEqual(self.row['live_asr_text'], '政党な理由')
         self.assertEqual(self.row['text'], '正当な理由')
@@ -114,7 +114,7 @@ class LiveEditsTests(unittest.TestCase):
         history = [{**self.change, 'origin': 'manual_memory'}]
         for preview in (False, True):
             row = dict(self.row)
-            with self.subTest(preview=preview), patch('correction_memory.learn_manual', side_effect=[OSError(), 1]) as learn:
+            with self.subTest(preview=preview), patch('whisper_local.corrections.correction_memory.learn_manual', side_effect=[OSError(), 1]) as learn:
                 old, text = self.change['after'], '正当な事由'
                 if preview:
                     prepare_edit(row, old, text, history=history)

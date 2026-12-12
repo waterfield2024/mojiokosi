@@ -17,8 +17,8 @@ for key in list(os.environ):
     if key.upper().startswith('WHISPER_'): del os.environ[key]
 os.environ.update(WHISPER_USER_DATA_DIR=str(Path(DATA.name)/'data'),
                   WHISPER_LEGACY_DATA_DIR=str(Path(DATA.name)/'empty'))
-from live_prompt import make_prompt, recent_text, reliable, transcribe_with_prompt
-from realtime import live_rows, recognize_parts
+from whisper_local.live.live_prompt import make_prompt, recent_text, reliable, transcribe_with_prompt
+from whisper_local.live.realtime import live_rows, recognize_parts
 
 
 def row(text, start, end, **extra):
@@ -65,7 +65,7 @@ class RecentHints(unittest.TestCase):
 
 class PromptTransport(unittest.TestCase):
     def test_native_backend_receives_hint_and_restores_original(self):
-        from realtime_asr import CppLiveRecognizer
+        from whisper_local.live.realtime_asr import CppLiveRecognizer
         engine = CppLiveRecognizer.__new__(CppLiveRecognizer)
         engine.prompt,engine.language,engine.url = '用語','ja','http://127.0.0.1/fixture'
         engine.session=Mock()
@@ -75,7 +75,7 @@ class PromptTransport(unittest.TestCase):
         self.assertEqual(engine.prompt,'用語')
 
     def test_hf_pipe_receives_hint_and_restores_original(self):
-        from whisper_hf_asr import WhisperHFRecognizer
+        from whisper_local.recognition.whisper.whisper_hf_asr import WhisperHFRecognizer
         engine = WhisperHFRecognizer.__new__(WhisperHFRecognizer)
         engine.prompt,engine.language,engine.lock='用語','ja',threading.Lock()
         engine.proc=Mock(stdin=io.StringIO());engine.receive=Mock(return_value={'kind':'result','result':{'segments':[]}})
@@ -117,14 +117,14 @@ class PromptTransport(unittest.TestCase):
 
 class PromptSettings(unittest.TestCase):
     def test_defaults_saved_off_and_backup_validation(self):
-        from recording_settings import processing_preferences,save_settings,load_settings,settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences,save_settings,load_settings,settings_for
+        from whisper_local.storage.data_backup import _validate
         self.assertTrue(processing_preferences({})['live_previous_text'])
         for value in (None,1,'false',[]):
             with self.assertRaises(ValueError):processing_preferences({'live_previous_text':value})
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp)
-            with patch('recording_settings.settings_path',return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path',return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio',{},processing={'live_previous_text':False}))
                 self.assertFalse(load_settings()['processing']['live_previous_text'])
                 self.assertEqual(_validate(folder,folder)['settings'],1)
@@ -132,8 +132,9 @@ class PromptSettings(unittest.TestCase):
 
 class LivePromptPipeline(unittest.TestCase):
     def test_context_pause_restart_opt_out_and_other_models(self):
-        import engine,realtime
-        from live_models import LiveModels
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
+        from whisper_local.live.live_models import LiveModels
         with tempfile.TemporaryDirectory() as tmp:
             folder=Path(tmp);source=b'\1\0'*16000*12
             prompts=[];outputs=['政治について話します。','新しい政党です。','別の話です。']

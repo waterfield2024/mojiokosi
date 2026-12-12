@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from update_ui import StartupUpdateCheck
+from whisper_local.ui.update_ui import StartupUpdateCheck
 
 
 class Root:
@@ -56,7 +56,7 @@ class StartupChecks(unittest.TestCase):
         def check(root):
             calls.append(threading.get_ident())
             return {'changes': 3}
-        with patch('update_ui.check_latest', side_effect=check) as request, patch('update_ui.prepare_update') as install:
+        with patch('whisper_local.ui.update_ui.check_latest', side_effect=check) as request, patch('whisper_local.ui.update_ui.prepare_update') as install:
             request.assert_not_called()
             self.assertEqual(self.root.tasks[self.checker.start_timer][0], 1500)
             self.root.run(self.checker.start_timer)
@@ -70,7 +70,7 @@ class StartupChecks(unittest.TestCase):
         self.assertFalse(self.root.tasks)
 
     def test_current_version_has_no_notice(self):
-        with patch('update_ui.check_latest', return_value={'changes': 0}):
+        with patch('whisper_local.ui.update_ui.check_latest', return_value={'changes': 0}):
             self.root.run(self.checker.start_timer)
             self.receive()
         self.app.update_notice.set.assert_called_once_with('')
@@ -81,7 +81,7 @@ class StartupChecks(unittest.TestCase):
             with self.subTest(error=error):
                 checker = StartupUpdateCheck(self.app, Path('installation'))
                 try:
-                    with patch('update_ui.check_latest', side_effect=error) as request, patch('update_ui.messagebox.showerror') as popup:
+                    with patch('whisper_local.ui.update_ui.check_latest', side_effect=error) as request, patch('whisper_local.ui.update_ui.messagebox.showerror') as popup:
                         self.root.run(checker.start_timer)
                         item = checker.events.get(timeout=3)
                         checker.events.put(item)
@@ -101,7 +101,7 @@ class StartupChecks(unittest.TestCase):
             entered.set()
             finish.wait(3)
             return {'changes': 2}
-        with patch('update_ui.check_latest', side_effect=check):
+        with patch('whisper_local.ui.update_ui.check_latest', side_effect=check):
             self.root.run(self.checker.start_timer)
             self.assertTrue(entered.wait(2))
             heartbeat = Mock()
@@ -117,14 +117,14 @@ class StartupChecks(unittest.TestCase):
         self.app.update_button.configure.assert_not_called()
 
     def test_close_before_start_prevents_network_request(self):
-        with patch('update_ui.check_latest') as request:
+        with patch('whisper_local.ui.update_ui.check_latest') as request:
             self.checker.close()
             self.checker.start()
             request.assert_not_called()
         self.assertFalse(self.root.tasks)
 
     def test_manual_check_before_timer_prevents_duplicate_startup_request(self):
-        with patch('update_ui.check_latest') as request:
+        with patch('whisper_local.ui.update_ui.check_latest') as request:
             self.checker.manual_check_started()
             self.checker.start()
             request.assert_not_called()
@@ -137,7 +137,7 @@ class StartupChecks(unittest.TestCase):
             entered.set()
             finish.wait(3)
             return {'changes': 4}
-        with patch('update_ui.check_latest', side_effect=check):
+        with patch('whisper_local.ui.update_ui.check_latest', side_effect=check):
             self.root.run(self.checker.start_timer)
             self.assertTrue(entered.wait(2))
             self.checker.manual_check_started()

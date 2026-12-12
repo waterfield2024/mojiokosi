@@ -10,11 +10,11 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from granite_asr import GraniteRecognizer
-from haas_asr import HaasRecognizer
-from realtime_asr import LiveStopped
-from recognizer_process import _read_replies
-from whisper_hf_asr import WhisperHFRecognizer
+from whisper_local.recognition.granite.granite_asr import GraniteRecognizer
+from whisper_local.recognition.haas.haas_asr import HaasRecognizer
+from whisper_local.live.realtime_asr import LiveStopped
+from whisper_local.recognition.recognizer_process import _read_replies
+from whisper_local.recognition.whisper.whisper_hf_asr import WhisperHFRecognizer
 
 
 class InputLog(io.StringIO):
@@ -35,10 +35,10 @@ class RecognitionProcessTests(unittest.TestCase):
         resources = ExitStack()
         self.addCleanup(resources.close)
         self.job = Path(resources.enter_context(tempfile.TemporaryDirectory()))
-        self.spawn = resources.enter_context(patch('recognizer_process.subprocess.Popen'))
-        self.owner = resources.enter_context(patch('live_process.ProcessJob'))
-        self.backends = resources.enter_context(patch('recognizer_process.torch_backends'))
-        for target in ('granite_asr.ensure_granite', 'haas_asr.ensure_haas', 'whisper_hf_asr.ensure_whisper_hf'):
+        self.spawn = resources.enter_context(patch('whisper_local.recognition.recognizer_process.subprocess.Popen'))
+        self.owner = resources.enter_context(patch('whisper_local.live.live_process.ProcessJob'))
+        self.backends = resources.enter_context(patch('whisper_local.recognition.recognizer_process.torch_backends'))
+        for target in ('whisper_local.recognition.granite.granite_asr.ensure_granite', 'whisper_local.recognition.haas.haas_asr.ensure_haas', 'whisper_local.recognition.whisper.whisper_hf_asr.ensure_whisper_hf'):
             resources.enter_context(patch(target, return_value=self.job / 'model'))
 
     def load(self, cls):

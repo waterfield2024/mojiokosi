@@ -9,7 +9,7 @@ from unittest.mock import patch
 import wave
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-import user_data as ud
+from whisper_local.storage import user_data as ud
 
 
 def write(path,data):
@@ -135,8 +135,8 @@ class PortableData(unittest.TestCase):
         self.assertEqual(memory['clips']['one']['source'],str(target))
 
     def test_restore_undo_still_works_after_copy(self):
-        from data_backup import create_backup,restore_backup
-        from restore_undo import undo_info,undo_restore
+        from whisper_local.storage.data_backup import create_backup,restore_backup
+        from whisper_local.storage.restore_undo import undo_info,undo_restore
         fixture(self.old);ud.initialize()
         archive=self.base/'backup.zip';info=create_backup(archive,include_results=True,root=self.root)
         memory=json.loads((self.root/'speaker_memory.json').read_text('utf-8'))
@@ -155,19 +155,19 @@ class PortableData(unittest.TestCase):
 
 class PortableRuntime(unittest.TestCase):
     def test_moved_venv_repaired_with_copied_base_preserving_packages(self):
-        from portable_runtime import repair_environment
+        from whisper_local.setup.portable_runtime import repair_environment
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp).resolve();base=root/'.python/runtime/python.exe';base.parent.mkdir(parents=True);base.write_bytes(b'fixture')
             cfg=root/'.venv/pyvenv.cfg';cfg.parent.mkdir();cfg.write_text('home = C:/old/runtime','utf-8')
             library=root/'.venv/Lib/site-packages/keep.py';library.parent.mkdir(parents=True);library.write_bytes(b'keep')
-            with patch('portable_runtime.subprocess.run') as run:
+            with patch('whisper_local.setup.portable_runtime.subprocess.run') as run:
                 self.assertTrue(repair_environment(root))
                 self.assertEqual(run.call_args.args[0][0],str(base))
                 self.assertIn('--without-pip',run.call_args.args[0])
             self.assertEqual(library.read_bytes(),b'keep')
             cfg.write_text('home = '+str(base.parent),'utf-8')
             python=root/'.venv/Scripts/python.exe';python.parent.mkdir();python.write_bytes(b'fixture')
-            with patch('portable_runtime.subprocess.run') as run:
+            with patch('whisper_local.setup.portable_runtime.subprocess.run') as run:
                 self.assertFalse(repair_environment(root));run.assert_not_called()
 
 

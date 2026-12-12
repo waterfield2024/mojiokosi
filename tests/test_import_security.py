@@ -6,11 +6,11 @@ import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from comparison_merge import MergePlan, save_merged
-from data_backup import FORMAT, MANIFEST, inspect_backup, restore_backup
-from result_media import result_file
-from screen_capture import recorded_video
-from speaker_memory_ui import SpeakerMemoryControls
+from whisper_local.comparison.comparison_merge import MergePlan, save_merged
+from whisper_local.storage.data_backup import FORMAT, MANIFEST, inspect_backup, restore_backup
+from whisper_local.core.result_media import result_file
+from whisper_local.capture.screen_capture import recorded_video
+from whisper_local.speakers.speaker_memory_ui import SpeakerMemoryControls
 
 
 class ImportedResults(unittest.TestCase):
@@ -22,7 +22,7 @@ class ImportedResults(unittest.TestCase):
         self.folder.mkdir()
 
     def test_only_local_mp4_is_a_recording(self):
-        for name in ('click.cmd', 'click.lnk', 'video.mp4.exe'):
+        for name in ('click.cmd', 'click.lnk', 'whisper_local.video.video.mp4.exe'):
             (self.folder / name).touch()
             self.assertIsNone(recorded_video({'screen_recording': {'complete': True, 'file': name}}, self.folder))
         outside = self.base / 'outside.mp4'
@@ -76,7 +76,7 @@ class ImportedResults(unittest.TestCase):
         control.speaker_memory.stage_clips.assert_not_called()
 
     def test_manual_correction_enrolls_only_the_selected_new_clip(self):
-        from speaker_memory import MemoryStore
+        from whisper_local.speakers.speaker_memory import MemoryStore
         audio = self.folder / '.audio' / 'recording.wav'
         audio.parent.mkdir()
         audio.touch()

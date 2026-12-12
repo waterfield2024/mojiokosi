@@ -21,9 +21,9 @@ for key in list(os.environ):
 os.environ['WHISPER_USER_DATA_DIR'] = str(Path(DATA.name) / 'user-data')
 os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
-from live_noise import LiveNoiseReducer, update_control
-from reuse_process import ReuseProcess
-import reuse_assets
+from whisper_local.noise.live_noise import LiveNoiseReducer, update_control
+from whisper_local.noise.reuse_process import ReuseProcess
+from whisper_local.noise import reuse_assets
 
 
 class FakeWorker:
@@ -121,7 +121,7 @@ class NoiseLifecycle(unittest.TestCase):
 
     def test_repeated_slow_processing_suspends_without_dropping_audio(self):
         self.prepare()
-        with patch('live_noise.time.monotonic', side_effect=[10., 11.4, 20., 21.4]):
+        with patch('whisper_local.noise.live_noise.time.monotonic', side_effect=[10., 11.4, 20., 21.4]):
             self.assertTrue(self.reducer.process(self.pcm)[1])
             self.assertTrue(self.reducer.process(self.pcm)[1])
         self.assertEqual(self.reducer.snapshot()['state'], 'suspended')
@@ -148,12 +148,12 @@ class NoiseLifecycle(unittest.TestCase):
             self.assertTrue(self.reducer.enabled)
 
     def test_choice_restored_and_backup_validated(self):
-        from recording_settings import processing_preferences, save_settings, load_settings, settings_for
-        from data_backup import _validate
+        from whisper_local.live.recording_settings import processing_preferences, save_settings, load_settings, settings_for
+        from whisper_local.storage.data_backup import _validate
         self.assertFalse(processing_preferences({})['live_noise'])
         with tempfile.TemporaryDirectory() as folder:
             folder = Path(folder)
-            with patch('recording_settings.settings_path', return_value=folder/'recording_settings.json'):
+            with patch('whisper_local.live.recording_settings.settings_path', return_value=folder/'recording_settings.json'):
                 save_settings(settings_for('audio', {}, processing={'live_noise': True}))
                 self.assertTrue(load_settings()['processing']['live_noise'])
                 self.assertEqual(_validate(folder, folder)['settings'], 1)
@@ -207,8 +207,8 @@ class NoiseWeightsAndProtocol(unittest.TestCase):
 
 class NoisePipeline(unittest.TestCase):
     def test_only_asr_copy_changes_while_recording_speakers_and_cache_stay_original(self):
-        import engine
-        import realtime
+        from whisper_local.core import engine
+        from whisper_local.live import realtime
         original = b'\x02\x20'*32000
         events, heard, speaker_audio = [], [], []
         with tempfile.TemporaryDirectory() as folder:
@@ -243,7 +243,7 @@ class NoisePipeline(unittest.TestCase):
             with patch.object(engine, 'RESULTS', folder/'results'), patch.object(realtime, 'LoopbackCapture', Capture), \
                  patch.object(realtime, 'SpeechGate', return_value=Mock(warning='', intervals=lambda pcm: [(0, len(pcm)//2)])), \
                  patch.object(realtime, 'next_live_chunk', side_effect=[(0, 16000, 0), (16000, 32000, 16000), None]), \
-                 patch('live_noise.LiveNoiseReducer', return_value=reducer), patch('haas_asr.HaasRecognizer', return_value=recognizer), \
+                 patch('whisper_local.noise.live_noise.LiveNoiseReducer', return_value=reducer), patch('whisper_local.recognition.haas.haas_asr.HaasRecognizer', return_value=recognizer), \
                  patch.object(realtime, 'LiveSpeakerProcess', return_value=diarizer), \
                  patch.object(engine, 'emit', side_effect=lambda kind, **values: events.append({'kind': kind, **values})), \
                  patch.object(engine, 'cache_audio', side_effect=lambda wav, _: str(wav)):
