@@ -2,18 +2,12 @@
 import wave
 
 from file_segmentation import RATE, audio_chunks, preferences
+from recognition_models import GRANITE_MODEL, HAAS_MODEL, file_recognizer_type
 
 
 def transcribe_file(wav, name, language, prompt, job, models, compute, progress, settings):
-    from recognition_models import GRANITE_MODEL, HAAS_MODEL
     choice = preferences(settings)
-    if name == GRANITE_MODEL:
-        from granite_asr import GraniteRecognizer as Recognizer
-    elif name == HAAS_MODEL:
-        from haas_asr import HaasRecognizer as Recognizer
-    else:
-        from whisper_hf_asr import WhisperHFRecognizer as Recognizer
-    kwargs = {'models': models} if name in (GRANITE_MODEL, HAAS_MODEL) else {}
+    recognizer_type = file_recognizer_type(name)
     recognizer = None
     activity = None
     try:
@@ -26,7 +20,7 @@ def transcribe_file(wav, name, language, prompt, job, models, compute, progress,
                 warning = activity.prepare(progress)
                 if warning:
                     progress(warning)
-            recognizer = Recognizer(name, language, prompt, compute, job, progress, **kwargs)
+            recognizer = recognizer_type(name, language, prompt, compute, job, progress, models=models)
             duration = source.getnframes() / RATE
             rows = []
             detected_language = language

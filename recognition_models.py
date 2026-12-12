@@ -1,4 +1,5 @@
 """Shared model choices; loading heavy recognition libraries stays in workers."""
+LANG_OPTIONS = {"日本語": "ja", "自動判定": "auto", "英語": "en"}
 GRANITE_MODEL = "granite-turboctc"
 GRANITE_LABEL = "Granite 5.0 TurboCTC"
 HAAS_MODEL = "haas-ja-v1.0"
@@ -20,12 +21,20 @@ def recognition_language(name, selected):
     return 'ja' if name == HAAS_MODEL else 'auto' if name == GRANITE_MODEL else selected
 
 
-def live_recognizer_type(name):
+def file_recognizer_type(name):
     if name == HAAS_MODEL:
         from haas_asr import HaasRecognizer
         return HaasRecognizer
     if name == GRANITE_MODEL:
         from granite_asr import GraniteRecognizer
         return GraniteRecognizer
+    from whisper_hf_asr import WhisperHFRecognizer
+    return WhisperHFRecognizer
+
+
+def live_recognizer_type(name):
+    if name in (GRANITE_MODEL, HAAS_MODEL):
+        return file_recognizer_type(name)
+    # Only live Whisper can use the optional native server.
     from realtime_asr import LiveRecognizer
     return LiveRecognizer

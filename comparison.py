@@ -116,8 +116,7 @@ def run_comparison(request,job):
     media = None;wav = job/"comparison-audio.wav"
     try:
         status("比較用の音声を準備しています…")
-        if request["mode"] == "youtube":media,data["title"] = engine.get_youtube_audio(source,job)
-        else:media = Path(source).resolve();data["title"] = media.stem
+        media, data["title"] = engine.resolve_media(request["mode"], source, job)
         engine.convert_audio(media,wav)
         with wave.open(str(wav),"rb") as audio:data["audio_seconds"] = audio.getnframes()/audio.getframerate()
         digest = hashlib.sha256()

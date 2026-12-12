@@ -320,105 +320,48 @@ def run_context_job(request, job):
     emit("complete", result_path=str(path))
 
 
-def run_job(request_path):
-    from native_errors import handle_native_errors
-    handle_native_errors()
-    request_path = Path(request_path).resolve()
-    job = request_path.parent
-    request = json.loads(request_path.read_text(encoding="utf-8"))
-    from context_ai import set_compute_mode
-    set_compute_mode(request.get("compute", "auto"))
-    if request.get("operation") == "compare":
-        from comparison import run_comparison
-        return run_comparison(request, job)
-    if request.get("operation") == "realtime":
-        from realtime import run_live
-        return run_live(request, job)
-    if request.get("operation") == "video":
-        from video import run_render_job
-        return run_render_job(request, job)
-    if request.get("operation") == "diarize":
-        return run_speaker_job(request, job)
-    if request.get('operation') == 'overlap':
-        return run_overlap_job(request, job)
-    if request.get("operation") == "context":
-        return run_context_job(request, job)
-    correction_rules = normalize_rules(request.get("correction_rules", []))
-    from file_segmentation import preferences as file_preferences
-    file_settings = file_preferences(request['file_segmentation']) if 'file_segmentation' in request else None
-    model_name = request.get("model", "small")
-    if model_name not in ALLOWED_MODELS:
-        raise ValueError("認識モデルの指定が不正です。")
-    language = request.get("language", "ja")
-    if language not in {"ja", "en", "auto"}:
-        raise ValueError("言語の指定が不正です。")
-    source = request["source"]
-    if request["mode"] == "youtube":
-        media, title = get_youtube_audio(source, job)
-    else:
-        media = Path(source).resolve()
-        if not media.is_file():
-            raise FileNotFoundError("音声・動画ファイルが見つかりません。")
-        title = media.stem
-    ffmpeg = tool_path('ffmpeg')
-    if not ffmpeg.is_file():
-        raise FileNotFoundError("音声変換ソフトが見つかりません。アプリの .tools フォルダーを確認してください。")
-    emit("status", text="音声を文字起こし用に変換中…")
-    wav = job / "audio.wav"
-    convert_audio(media, wav)
-    # Speaker detection is mandatory for new transcriptions, including requests from an older UI.
-    turns = None
-    speaker_error = None
+def resolve_media(mode, source, job):
+    """Return a downloaded file or the user's original path, plus its display title."""
+    if mode == 'youtube':
+        return get_youtube_audio(source, job)
+    media = Path(source).resolve()
+    if not media.is_file():
+        raise FileNotFoundError('音声・動画ファイルが見つかりません。')
+    return media, media.stem
+
+
+def _detect_file_speakers(wav, request):
+    # Run first even for requests created by older versions.
     try:
-        emit("status", text="最初に話者を判別しています…")
-        turns = diarize(wav, MODELS / "speakers", request.get("num_speakers", 0),
-                        lambda text: emit("status", text=text))
+        emit('status', text='最初に話者を判別しています…')
+        turns = diarize(wav, MODELS / 'speakers', request.get('num_speakers', 0),
+                        lambda text: emit('status', text=text))
+        return turns, None
     except Exception as exc:
-        speaker_error = str(exc)
-    from asr import transcribe
-    started = time.monotonic()
-    result = transcribe(wav, model_name, language, request.get("prompt", "").strip(),
-                        job, MODELS, request.get("compute", "auto"),
-                        lambda text: emit("status", text=text), **({'file_segmentation': file_settings} if file_settings is not None else {}))
-    segments = result["segments"]
-    device_name = result["device"]
-    safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:65] or "transcript"
-    folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_{safe_title}_{job.name[:6]}"
-    saved = {
-        "title": title, "source": source, "source_mode": request["mode"], "language": result["language"],
-        "model": model_name, "device": device_name, "backend": result["backend"],
-        "backend_fallbacks": result.get("fallbacks", []),
-        "prompt": request.get("prompt", ""), "segments": segments,
-        "recognition_seconds": round(time.monotonic() - started, 2),
-    }
-    if result.get("timestamp_method"):
-        saved["timestamp_method"] = result["timestamp_method"]
-    if file_settings is not None:
-        saved['file_segmentation'] = file_settings
-    del result
-    folder.mkdir(parents=True, exist_ok=True)
-    saved["audio_file"] = cache_audio(wav, folder)
-    if turns is not None:
-        emit("status", text="判別した話者を文字起こし結果に反映中…")
-        saved["segments"] = assign_speakers(segments, turns)
-        saved["speakers"] = normalize_names(saved["segments"])
-        saved["diarization"] = {"engine": "sherpa-onnx", "num_speakers": request.get("num_speakers", 0), "turns": turns}
-        # Keep completed speech recognition recoverable if name lookup is cancelled.
+        return None, str(exc)
+
+
+def _save_file_speakers(saved, request, wav, turns, folder, job):
+    emit("status", text="判別した話者を文字起こし結果に反映中…")
+    saved["segments"] = assign_speakers(saved['segments'], turns)
+    saved["speakers"] = normalize_names(saved["segments"])
+    saved["diarization"] = {"engine": "sherpa-onnx", "num_speakers": request.get("num_speakers", 0), "turns": turns}
+    # Keep completed speech recognition recoverable if name lookup is cancelled.
+    save_result(saved, folder)
+    emit("checkpoint", result_path=str(folder / "result.json"))
+    apply_recorded_names(saved, wav, turns, request)
+    if request.get('separate_overlap', True):
+        from overlap_service import run_file
+        try:
+            run_file(saved, wav, turns, folder, job, request, lambda text: emit('status', text=text))
+        except Exception as exc:
+            saved['overlap_error'] = str(exc)
+            emit('warning', title='声の重なり', message='音声分離は完了しませんでした。元の文字起こしを保存します。\n'+str(exc))
         save_result(saved, folder)
-        emit("checkpoint", result_path=str(folder / "result.json"))
-        apply_recorded_names(saved, wav, turns, request)
-        if request.get('separate_overlap', True):
-            from overlap_service import run_file
-            try:
-                run_file(saved, wav, turns, folder, job, request, lambda text: emit('status', text=text))
-            except Exception as exc:
-                saved['overlap_error'] = str(exc)
-                emit('warning', title='声の重なり', message='音声分離は完了しませんでした。元の文字起こしを保存します。\n'+str(exc))
-            save_result(saved, folder)
-    else:
-        saved["speaker_error"] = speaker_error
-        emit("warning", message="話者判別に失敗したため、文字起こしのみ保存します。後で「話者を再判別」で再実行できます。\n\n" + str(speaker_error))
-    if correction_rules and not request.get("context_correct", False):
+
+
+def _apply_file_corrections(saved, folder, correction_rules, *, context_correct):
+    if correction_rules and not context_correct:
         emit("status", text="誤変換辞書で文章を修正しています…")
         corrected, count, rows = replace_segments(saved["segments"], correction_rules)
         if rows:
@@ -435,7 +378,7 @@ def run_job(request_path):
         saved["manual_memory_error"] = str(exc)
         emit("warning", title="修正の記憶", message="手動修正の記憶を読み込めません。文字起こしは保存します。\n"+str(exc))
     save_result(saved, folder)
-    if request.get("context_correct", False):
+    if context_correct:
         # Preserve the completed transcription even if AI correction fails or is cancelled.
         emit("checkpoint", result_path=str(folder / "result.json"))
         try:
@@ -451,11 +394,88 @@ def run_job(request_path):
             emit("warning", title="文脈AI校正について",
                  message="文字起こし結果は保存しました。AI校正は後で再実行できます。\n\n" + str(exc))
         save_result(saved, folder)
+
+
+def run_transcription_job(request, job):
+    from asr import transcribe
+    from file_segmentation import preferences as file_preferences
+
+    correction_rules = normalize_rules(request.get("correction_rules", []))
+    file_settings = file_preferences(request['file_segmentation']) if 'file_segmentation' in request else None
+    model_name = request.get("model", "small")
+    if model_name not in ALLOWED_MODELS:
+        raise ValueError("認識モデルの指定が不正です。")
+    language = request.get("language", "ja")
+    if language not in {"ja", "en", "auto"}:
+        raise ValueError("言語の指定が不正です。")
+    source = request["source"]
+    media, title = resolve_media(request['mode'], source, job)
+    ffmpeg = tool_path('ffmpeg')
+    if not ffmpeg.is_file():
+        raise FileNotFoundError("音声変換ソフトが見つかりません。アプリの .tools フォルダーを確認してください。")
+    emit("status", text="音声を文字起こし用に変換中…")
+    wav = job / "audio.wav"
+    convert_audio(media, wav)
+
+    turns, speaker_error = _detect_file_speakers(wav, request)
+    started = time.monotonic()
+    segmentation = {'file_segmentation': file_settings} if file_settings is not None else {}
+    result = transcribe(wav, model_name, language, request.get("prompt", "").strip(),
+                        job, MODELS, request.get("compute", "auto"),
+                        lambda text: emit("status", text=text), **segmentation)
+    safe_title = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title).strip(" .")[:65] or "transcript"
+    folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_{safe_title}_{job.name[:6]}"
+    saved = {
+        "title": title, "source": source, "source_mode": request["mode"], "language": result["language"],
+        "model": model_name, "device": result["device"], "backend": result["backend"],
+        "backend_fallbacks": result.get("fallbacks", []),
+        "prompt": request.get("prompt", ""), "segments": result["segments"],
+        "recognition_seconds": round(time.monotonic() - started, 2),
+    }
+    if result.get("timestamp_method"):
+        saved["timestamp_method"] = result["timestamp_method"]
+    if file_settings is not None:
+        saved['file_segmentation'] = file_settings
+    folder.mkdir(parents=True, exist_ok=True)
+    saved["audio_file"] = cache_audio(wav, folder)
+    if turns is not None:
+        _save_file_speakers(saved, request, wav, turns, folder, job)
+    else:
+        saved["speaker_error"] = speaker_error
+        emit("warning", message="話者判別に失敗したため、文字起こしのみ保存します。後で「話者を再判別」で再実行できます。\n\n" + str(speaker_error))
+    _apply_file_corrections(saved, folder, correction_rules, context_correct=request.get('context_correct', False))
     # Only remove temporary audio created by this job; never remove the user's input.
     wav.unlink(missing_ok=True)
     if request["mode"] == "youtube" and media.parent == job:
         media.unlink(missing_ok=True)
     emit("complete", result_path=str(folder / "result.json"))
+
+
+def run_job(request_path):
+    from native_errors import handle_native_errors
+    handle_native_errors()
+    request_path = Path(request_path).resolve()
+    job = request_path.parent
+    request = json.loads(request_path.read_text(encoding="utf-8"))
+    from context_ai import set_compute_mode
+    set_compute_mode(request.get("compute", "auto"))
+    operation = request.get("operation", "transcribe")
+    if operation == "compare":
+        from comparison import run_comparison
+        return run_comparison(request, job)
+    if operation == "realtime":
+        from realtime import run_live
+        return run_live(request, job)
+    if operation == "video":
+        from video import run_render_job
+        return run_render_job(request, job)
+    if operation == "diarize":
+        return run_speaker_job(request, job)
+    if operation == 'overlap':
+        return run_overlap_job(request, job)
+    if operation == "context":
+        return run_context_job(request, job)
+    return run_transcription_job(request, job)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,9 @@ from tkinter import ttk,messagebox
 from comparison import WHISPER_CHOICES,SIDES,read_comparison,result_path,aligned_blocks,seconds_text,interrupt_comparison
 from comparison_diff import difference_ranges
 from comparison_merge_ui import MergeControls
-from engine import timestamp,youtube_url
+from engine import timestamp, youtube_url
+from asr import COMPUTE_OPTIONS
+from recognition_models import FILE_MODELS, LANG_OPTIONS
 from speakers import speaker_name
 from ui_theme import style_text,style_change
 
@@ -281,12 +283,10 @@ class ComparisonControls:
                 self.window_settings.show("comparison",self.comparison_window);return
             self.comparison_window.destroy()
         try:
-            from app import MODEL_OPTIONS,LANG_OPTIONS
-            from asr import COMPUTE_OPTIONS
             source = self.source.get().strip().strip('"')
             if self.mode.get()=="youtube":source=youtube_url(source)
             elif not Path(source).is_file():raise ValueError("比較する動画・音声を選んでください。")
-            model = MODEL_OPTIONS[self.model.get()]
+            model = FILE_MODELS[self.model.get()]
             req = {"source":source,"mode":self.mode.get(),"whisper_model":model if model in WHISPER_CHOICES.values() else "small",
                    "language":LANG_OPTIONS[self.language.get()],"compute":COMPUTE_OPTIONS[self.compute.get()],"num_speakers":self.speaker_count()}
             self.comparison_window = ComparisonDialog(self,req)

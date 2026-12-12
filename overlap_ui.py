@@ -106,7 +106,7 @@ def open_review(app):
             status.set('録音・文字起こしが完了してから再解析してください。'); return
         try:
             app.persist_edits()
-            from app import COMPUTE_OPTIONS
+            from asr import COMPUTE_OPTIONS
             app.launch_worker({'operation': 'overlap', 'result': deepcopy(app.result_data),
                 'result_folder': str(app.result_path.parent), 'compute': COMPUTE_OPTIONS[app.compute.get()]})
             close()

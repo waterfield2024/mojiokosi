@@ -1,9 +1,12 @@
-"""Explain audio-only exports before asking for an optional original video."""
+"""Choose a video or audio source, open previews and confirm MP4 exports."""
+from copy import deepcopy
+import time
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog
+from tkinter import ttk, filedialog, messagebox
 
 from audio_video import saved_audio
+from engine import youtube_url
 
 
 class VideoSourceDialog(tk.Toplevel):
@@ -67,3 +70,124 @@ def choose_video_source(parent, result, folder):
     dialog = VideoSourceDialog(parent, result, folder)
     parent.wait_window(dialog)
     return dialog.choice
+
+
+def preview_source(parent, result, folder, selected):
+    """Only trust an external local path if the user selected it for this operation."""
+    from result_media import AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, result_file
+    from screen_capture import recorded_video
+
+    data = dict(result)
+    recorded = recorded_video(data, folder)
+    if recorded and data.get('video_export_mode') in (None, 'recorded_screen'):
+        data['video_source'] = str(recorded)
+    source = str(data.get('video_source') or data.get('source') or '')
+    selected_source = None
+    needs_source = data.get('video_export_mode') == 'audio_subtitles'
+    try:
+        source = youtube_url(source)
+    except ValueError:
+        local = result_file(folder, source, MEDIA_EXTENSIONS)
+        if local:
+            source = str(local)
+        elif source and source == selected:
+            selected_source = source
+        else:
+            source = ''
+        needs_source = needs_source or not Path(source).is_file() or Path(source).suffix.lower() in AUDIO_EXTENSIONS
+
+    if needs_source:
+        choice = choose_video_source(parent, data, folder)
+        if not choice:
+            return None
+        data.update(choice)
+        source = choice['video_source']
+        selected_source = source if choice['video_export_mode'] == 'source_video' else None
+    data['video_source'] = source
+    return data, selected_source
+
+
+def choose_mp4_output(preview):
+    folder = preview.folder
+    audio_only = preview.result.get("video_export_mode") == "audio_subtitles"
+    stem = "音声と字幕_黒背景" if audio_only else "字幕付き"
+    suggested = stem + ".mp4"
+    if (folder / suggested).exists():
+        suggested = stem + time.strftime("_%Y%m%d_%H%M%S.mp4")
+    name = filedialog.asksaveasfilename(parent=preview,
+        title="音声と字幕のMP4を保存（黒背景）" if audio_only else "字幕を焼き込んだMP4を保存",
+        initialdir=str(folder), initialfile=suggested, defaultextension=".mp4", filetypes=[("MP4動画", "*.mp4")])
+    if not name:
+        return None
+    output = Path(name).resolve()
+    if output.suffix.lower() != ".mp4":
+        raise ValueError("ファイル名の末尾は .mp4 にしてください。")
+    if output == preview.source.resolve():
+        raise ValueError("元動画と同じ名前には保存できません。別の名前を指定してください。")
+    return output
+
+
+class VideoControls:
+    def _focus_video_preview(self):
+        if self.video_preview is None or not self.video_preview.winfo_exists():
+            return False
+        self.video_preview.lift()
+        return True
+
+    def export_video(self):
+        if self.proc or not self.segments or self.result_data is None:
+            return
+        if self._focus_video_preview():
+            return
+        self.commit()
+        if not any(s["text"].strip() for s in self.segments):
+            messagebox.showerror("字幕がありません", "表示する字幕を入力してください。")
+            return
+        try:
+            from video_preview_ui import VideoPreviewDialog
+            folder = self.result_path.parent
+            choice = preview_source(self.root, self.result_data, folder, self.source.get().strip().strip('"'))
+            if not choice:
+                return
+            data, selected_source = choice
+            data.update(segments=self.segments, speakers=self.speakers)
+            self.video_preview = VideoPreviewDialog(self, data, folder, selected_source=selected_source)
+        except Exception as exc:
+            messagebox.showerror("動画を保存できません", str(exc))
+
+    def save_video_preview(self, preview, *, edits_only=False):
+        if self.proc or self.video_preview is not preview:
+            return
+        from video_layout import normalize_layout
+        layout = normalize_layout(preview.settings)
+        if edits_only:
+            self.commit_video_preview(preview, layout)
+            self.stage = "字幕の編集を保存しました。次回のプレビューとSRT出力に反映されます。"
+            preview.destroy()
+            return
+        output = choose_mp4_output(preview)
+        if output is None:
+            return
+        self.commit_video_preview(preview, layout)
+        self.launch_worker({
+            'operation': 'video', 'result': deepcopy(self.result_data), 'caption_layout': layout,
+            'caption_direction': layout['direction'], 'caption_position': layout['position'],
+            'prepared_video': str(preview.source), 'result_folder': str(preview.folder), 'output': str(output),
+        })
+        preview.destroy()
+
+    def commit_video_preview(self, preview, layout):
+        from preview_edits import save_preview_edits
+        from vertical_subtitles import DIRECTIONS, POSITIONS
+        save_preview_edits(self, preview, layout)
+        self.caption_direction.set(next(k for k, v in DIRECTIONS.items() if v == layout["direction"]))
+        if layout["direction"] == "vertical":
+            self.caption_position.set(next(k for k, v in POSITIONS.items() if v == layout["position"]))
+
+    def play_video(self):
+        from video_preview_ui import VideoPreviewDialog
+        if self._focus_video_preview():
+            return
+        if self.video_path and self.video_path.suffix.lower() == ".mp4" and self.video_path.is_file():
+            self.video_preview = VideoPreviewDialog(self, {"segments": []}, self.video_path.parent,
+                                                   playback_path=self.video_path)

@@ -19,12 +19,7 @@ def save_preview_edits(app, preview, layout):
         else:row.pop("caption_timing",None)
         text = str(edited["text"])
         if row["text"] != text:
-            old = row["text"]
-            if not (row.get("manual_text_owner")==row["segment_id"] and row.get("manual_text_last")==old):
-                previous = next((r for r in reversed(data.get("context_review",[])) if r.get("origin")=="manual_memory"
-                                 and r["segment_id"]==row["segment_id"] and r["after"]==old),None)
-                if previous:row.update(manual_text_base=previous["before"],manual_text_last=old,manual_text_owner=row["segment_id"])
-            prepare_edit(row,old,text)
+            prepare_edit(row, row["text"], text, history=data.get("context_review", []))
             row.update(text=text,words=[]);changed_text.append(index)
             if data.get("mode")=="realtime" or row["segment_id"] in data.get("live_text_edits",{}):
                 data.setdefault("live_text_edits",{})[row["segment_id"]] = {"text":text,"words":[]}

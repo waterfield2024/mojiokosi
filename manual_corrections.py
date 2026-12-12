@@ -35,17 +35,22 @@ def apply_to_result(data, rows=None, live=False):
     return records
 
 
-def prepare_edit(row, old_text, text):
+def prepare_edit(row, old_text, text, *, history=()):
+    """Learn against the original recognition, including when editing a recalled spelling."""
     owner = row["segment_id"]
-    base = (row["manual_text_base"] if row.get("manual_text_owner") == owner and
-            row.get("manual_text_last") == old_text else old_text)
+    if row.get("manual_text_owner") == owner and row.get("manual_text_last") == old_text:
+        base = row["manual_text_base"]
+    else:
+        base = next((record["before"] for record in reversed(history)
+                     if record.get("origin") == "manual_memory" and record["segment_id"] == owner
+                     and record["after"] == old_text), old_text)
     # Keep retry metadata even if the write fails. The user's text must still be saved.
     row.update(manual_text_base=base, manual_text_last=text, manual_text_owner=owner,
                manual_memory_pending=True)
 
 
-def learn_edit(row, old_text, text):
-    prepare_edit(row, old_text, text)
+def learn_edit(row, old_text, text, *, history=()):
+    prepare_edit(row, old_text, text, history=history)
     count = correction_memory.learn_manual(row["manual_text_base"], text, row["segment_id"])
     row.pop("manual_memory_pending", None)
     return count

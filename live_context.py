@@ -195,6 +195,124 @@ class LiveProofreader:
         self.ready = False
 
 
+class LiveCaptionReview:
+    """Keep outstanding edits and deduplication local to one recording, not the resident model."""
+
+    def __init__(self, data, folder, emit, *, correct):
+        self.data = data
+        self.folder = folder
+        self.emit = emit
+        self.correct = correct
+        self.organize = data['live_organize']
+        self.worker = None
+        self.session = uuid.uuid4().hex
+        self.seen = set()
+        self.organized = {}
+        self.state = ''
+        self.slow_chunks = 0
+
+    def start(self, request, job, models):
+        if not (self.correct or self.organize):
+            return
+        if models:
+            self.worker = models.proofreader_for(request)
+        else:
+            try:
+                self.worker = LiveProofreader(request.get('compute', 'auto'), job)
+            except Exception:
+                self.worker = None
+        if not self.worker:
+            self.emit('live_context_status', text=(
+                '文脈AIを準備できません。基本的な区切りの整理と録音・字幕は続きます。' if self.organize else
+                '字幕の自動修正を準備できません。録音・字幕は続きます。'))
+
+    def _publish(self, records):
+        if records:
+            from context_ai import write_json
+            write_json(self.folder / 'result.json', self.data)
+            self.emit('live_corrections', records=records)
+
+    def _poll(self):
+        from live_speakers import apply_live_edits
+        worker = self.worker
+        for reply in worker.poll():
+            if reply.get('session') != self.session:
+                continue
+            apply_live_edits(self.data, self.folder)
+            try:
+                records = apply_changes(self.data, reply['changes'])
+            except (OSError, ValueError):
+                worker.failed = True
+                worker.state = '覚えた誤修正を読み込めないため自動修正は休止中。録音・字幕は続きます。'
+                break
+            self._publish(records)
+        if worker.failed and worker.proc.poll() is None:
+            worker.close()
+        if worker.state != self.state:
+            self.state = worker.state
+            self.emit('live_context_status', text=self.state)
+
+    def _submit(self, *, final=False):
+        task = None
+        if self.organize:
+            from live_organization import snapshot as organization_snapshot
+            task = organization_snapshot(self.data, self.organized, final=final)
+        if task is None and self.correct and not final:
+            task = snapshot(self.data, self.seen)
+        if not task or not self.worker.submit(task, self.session):
+            return
+        if task.get('task') == 'organize':
+            self.organized[task['key']] = True
+            if len(self.organized) > 64:
+                del self.organized[next(iter(self.organized))]
+        else:
+            self.seen.update(row['segment_id'] for row in task['targets'])
+
+    def service(self, capture, stopped):
+        if not self.worker:
+            return
+        from realtime_audio import RATE
+        self._poll()
+        rows = self.data['segments']
+        if (rows and not stopped() and not capture.halt.is_set()
+                and capture.total / RATE - rows[-1]['end'] < 6):
+            self._submit()
+
+    def after_subtitles(self, lag):
+        if self.organize:
+            from live_organization import boundary_changes
+            try:
+                records = apply_changes(self.data, boundary_changes(self.data))
+            except (OSError, ValueError):
+                self.emit('live_context_status', text='修正の記憶を確認できないため文章整理を見送り、原文を保っています。')
+            else:
+                self._publish(records)
+        self.slow_chunks = self.slow_chunks + 1 if lag > 1.2 else 0
+        if self.worker and self.slow_chunks >= 2 and not self.worker.failed:
+            self.worker.failed = True
+            self.worker.state = ('文字認識を優先して文脈AIを休止中。基本的な区切りの整理は続けます。'
+                                 if self.organize else '文字認識を優先して字幕の自動修正を休止中。')
+            self.worker.close()
+
+    def finish(self, models, *, release):
+        if not self.worker:
+            return
+        self._poll()
+        if self.organize and self.worker.ready and not self.worker.failed and self.data['segments']:
+            from live_organization import TIMEOUT, snapshot as organization_snapshot
+            self.emit('status', text='録音は停止しました。最後の文章の区切り・句読点を整理しています…')
+            deadline = time.monotonic() + TIMEOUT
+            while time.monotonic() < deadline and not self.worker.failed and not (models and models.closing()):
+                self._poll()
+                self._submit(final=True)
+                if not self.worker.busy and organization_snapshot(self.data, self.organized, final=True) is None:
+                    break
+                time.sleep(.05)
+            self._poll()
+        if not models or release:
+            self.worker.close()
+
+
 def worker():
     import context_ai as ai
     import local_ai_runtime as runtime

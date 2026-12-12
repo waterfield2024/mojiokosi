@@ -350,6 +350,8 @@ git pull --ff-only
 
 ## 検証と開発
 
+変更するファイルを探すときは、[機能ごとのファイル一覧と処理の流れ](docs/development.md)を参照してください。
+
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```

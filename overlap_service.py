@@ -94,6 +94,88 @@ class OverlapService:
         if self.log: self.log.close()
 
 
+class LiveOverlap:
+    """Queue overlapping voices only after the original subtitles have been published."""
+
+    def __init__(self, data, folder, job, wav, emit):
+        self.data = data
+        self.folder = folder
+        self.job = job
+        self.wav = wav
+        self.emit = emit
+        self.service = None
+        self.seen = set()
+        self.state = ''
+
+    def poll(self):
+        if not self.service:
+            return
+        from context_ai import write_json
+        from live_speakers import apply_live_edits
+        from overlap import apply_reply
+        for reply in self.service.poll():
+            apply_live_edits(self.data, self.folder)
+            record = apply_reply(self.data, reply)
+            if record:
+                write_json(self.folder / 'result.json', self.data)
+                self.emit('live_overlap_patch', record=record)
+        if self.service.message != self.state:
+            self.state = self.service.message
+            self.emit('live_overlap_status', text=self.state)
+
+    def submit(self, diarizer, start, end, sensitivity):
+        if not self.data['live_overlap'] or not diarizer:
+            return
+        intervals = [{**row, 'start': max(start, row['start']), 'end': min(end, row['end'])}
+                     for row in diarizer.overlaps if row['end'] > start and row['start'] < end]
+        if not intervals:
+            return
+        from context_ai import write_json
+        from overlap import plan, apply_reply
+        tasks = plan(self.data, intervals, self.seen)
+        if not tasks:
+            return
+        if self.service is None:
+            settings = {'model': self.data['model'], 'language': self.data['language'],
+                        'prompt': self.data['prompt'], 'compute': 'cpu', 'speech_sensitivity': sensitivity}
+            try:
+                self.service = OverlapService(settings, self.job)
+            except Exception as exc:
+                for task in tasks:
+                    apply_reply(self.data, {'id': task['id'], 'message': '音声分離を準備できませんでした：' + str(exc)})
+                self.emit('live_overlap_status', text='音声分離を準備できません。通常の字幕は続けます。')
+                return
+        for task in tasks:
+            task.update(wav=str(self.wav), folder=str(self.folder), profiles=diarizer.profiles,
+                        names=dict(self.data['speakers']))
+            if not self.service.submit(task):
+                record = apply_reply(self.data, {'id': task['id'],
+                    'message': '字幕表示を優先しました。「声の重なり」画面から停止後に再解析できます。'})
+                if record:
+                    self.emit('live_overlap_patch', record=record)
+        write_json(self.folder / 'result.json', self.data)
+
+    def finish(self, models):
+        if not self.service:
+            return
+        from overlap import apply_reply
+        self.emit('live_stopped')
+        deadline = time.monotonic() + 30
+        try:
+            while self.service.busy and time.monotonic() < deadline and not (models and models.closing()):
+                self.poll()
+                time.sleep(.05)
+            self.poll()
+            for record in list(self.data.get('overlap_review', [])):
+                if record['status'] == 'pending':
+                    patch = apply_reply(self.data, {'id': record['id'],
+                        'message': '停止後の待ち時間を超えました。「声の重なり」画面から再解析できます。'})
+                    if patch:
+                        self.emit('live_overlap_patch', record=patch)
+        finally:
+            self.service.close()
+
+
 def run_file(data, wav, turns, folder, job, request, status=lambda text: None):
     """Same conservative replacements for saved video/YouTube, including retries."""
     from overlap import regions, plan, apply_reply

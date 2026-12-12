@@ -1,45 +1,27 @@
-"""Resident Windows Haas client, shared by file and chunked live recognition."""
-from platform_support import python_executable, IS_MAC
-import base64
-import json
-from pathlib import Path
-import queue
-import subprocess
-import sys
-import threading
-import time
+"""Resident Haas client, shared by file and chunked live recognition."""
 import wave
 
-from asr import ROOT, NO_WINDOW
+from asr import ROOT
 from haas_model import ensure_haas
 from realtime_asr import LiveStopped
+from recognizer_process import RecognizerProcess
 
 
-class HaasRecognizer:
+class HaasRecognizer(RecognizerProcess):
+    label = 'Haas'
+    backend = 'haas-ja-v1.0/sherpa-onnx-quantized/cpu'
+
     def __init__(self, model, language, prompt, compute, job, status, stopped=lambda: False, models=None):
-        if compute not in {'auto', 'gpu', 'cpu'}:
-            raise ValueError('処理方式が正しくありません。')
-        self.model_name, self.language, self.prompt = model, 'ja', prompt
-        self.status, self.stopped = status, stopped
-        self.job = Path(job)
-        self.job.mkdir(parents=True, exist_ok=True)
-        self.proc = self.log = self.owner = None
-        self.device, self.failures = 'CPU', []
-        self.lock = threading.Lock()
-        self.responses = queue.Queue()
+        super().__init__(model, 'ja', prompt, compute, job, status, stopped)
+        self.device = 'CPU'
         try:
             self.model = ensure_haas(models or ROOT / 'models', status, stopped)
             if stopped():
                 raise LiveStopped()
             status('Haas-ja-v1.0を読み込み中… CPU（Windows用ONNX変換版）')
-            from live_process import ProcessJob
-            self.log = (self.job / 'haas-cpu.log').open('ab')
-            python = python_executable()
-            self.proc = subprocess.Popen([str(python), '-X', 'utf8', '-u', str(ROOT / 'haas_worker.py'), str(self.model)],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.log,
-                text=True, encoding='utf-8', errors='replace', creationflags=NO_WINDOW)
-            self.owner = ProcessJob(self.proc)
-            threading.Thread(target=self.read, args=(self.proc.stdout,), daemon=True).start()
+            log_name = 'haas-cpu.log'
+            self.open_worker('haas_worker.py', [self.model], log_name,
+                             'Haas認識が終了しました。ログ: ' + str(self.job / log_name))
             if self.receive(180).get('kind') != 'ready':
                 raise RuntimeError('Haasの準備応答が正しくありません。')
         except InterruptedError:
@@ -48,39 +30,6 @@ class HaasRecognizer:
         except BaseException:
             self.close()
             raise
-
-    @property
-    def backend(self):
-        return 'haas-ja-v1.0/sherpa-onnx-quantized/cpu'
-
-    def read(self, stream):
-        try:
-            for line in stream:
-                try:
-                    reply = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(reply, dict):
-                    self.responses.put(reply)
-        finally:
-            self.responses.put({'kind': 'error', 'message': 'Haas認識が終了しました。ログ: ' + str(self.job / 'haas-cpu.log')})
-
-    def receive(self, seconds=120):
-        deadline = time.monotonic() + seconds
-        while time.monotonic() < deadline:
-            if self.stopped():
-                raise LiveStopped()
-            try:
-                reply = self.responses.get(timeout=.1)
-            except queue.Empty:
-                continue
-            if reply.get('kind') == 'error':
-                raise RuntimeError(reply.get('message', 'Haas認識に失敗しました。'))
-            return reply
-        raise RuntimeError('Haasの応答が時間内に届きませんでした。')
-
-    def healthy(self):
-        return self.proc is not None and self.proc.poll() is None
 
     def transcribe(self, pcm):
         if len(pcm) % 2 or len(pcm) > 30 * 32000:
@@ -91,36 +40,11 @@ class HaasRecognizer:
                     raise LiveStopped()
                 if not self.healthy():
                     raise RuntimeError('Haasモデルを読み込み直してください。')
-                self.proc.stdin.write(json.dumps({'command': 'transcribe', 'pcm': base64.b64encode(pcm).decode('ascii')}) + '\n')
-                self.proc.stdin.flush()
-                reply = self.receive()
-                if reply.get('kind') != 'result':
-                    raise RuntimeError('Haasの認識結果が正しくありません。')
-                return reply['result']
+                return self.request(pcm)
             except BaseException:
-                # A cancelled request must not be reused as the next session's reply.
+                # A cancelled request cannot leave a stale reply for the next session.
                 self.close()
                 raise
-
-    def close(self):
-        if self.proc:
-            if self.proc.poll() is None:
-                self.proc.terminate()
-                try:
-                    self.proc.wait(timeout=3)
-                except subprocess.TimeoutExpired:
-                    self.proc.kill()
-                    self.proc.wait(timeout=3)
-            if self.owner:
-                self.owner.close()
-                self.owner = None
-            for stream in (self.proc.stdin, self.proc.stdout):
-                if stream:
-                    stream.close()
-            self.proc = None
-        if self.log:
-            self.log.close()
-            self.log = None
 
 
 def transcribe_file(wav, language, prompt, job, models, compute, progress):
