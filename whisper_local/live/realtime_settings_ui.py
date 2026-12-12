@@ -54,9 +54,26 @@ def build_live_settings(app, win):
 
 
 def _capture_settings(app, capture):
-    ttk.Label(capture, style="Sub.TLabel", text=("BlackHole 2chを選び、Macの音声出力を複数出力装置にします。マイクは使いません。" if IS_MAC else "選んだスピーカー／ヘッドホンの音声を取り込みます。マイクは使いません。")).pack(anchor="w", pady=(0, 8))
-    ttk.Label(capture, text=("取り込む音声（BlackHole）" if IS_MAC else "動画の音声を再生している出力先")).pack(anchor="w")
-    row = ttk.Frame(capture)
+    ttk.Label(capture, text="保存する内容").pack(anchor="w")
+    recording = ttk.Frame(capture)
+    recording.pack(fill="x", pady=(4, 10))
+    app.live_record_buttons = []
+    for label, value in (("録音のみ", "audio"), ("画面全体を録画", "screen"),
+                         ("ウィンドウを録画", "window"), ("Chromeタブを録画", "tab")):
+        button = ttk.Radiobutton(recording, text=label, variable=app.live_capture_mode,
+                                 value=value, style='Source.TRadiobutton')
+        app.live_record_buttons.append(button)
+
+    def arrange(event):
+        columns = 4 if sum(b.winfo_reqwidth() + 8 for b in app.live_record_buttons) <= event.width else 2
+        for index, button in enumerate(app.live_record_buttons):
+            button.grid(row=index // columns, column=index % columns, padx=(0, 8), pady=2, sticky="ew")
+
+    recording.bind("<Configure>", arrange)
+    devices = app.live_device_panel = ttk.Frame(capture)
+    ttk.Label(devices, style="Sub.TLabel", text=("BlackHole 2chを選び、Macの音声出力を複数出力装置にします。マイクは使いません。" if IS_MAC else "選んだスピーカー／ヘッドホンの音声を取り込みます。マイクは使いません。")).pack(anchor="w", pady=(0, 8))
+    ttk.Label(devices, text=("取り込む音声（BlackHole）" if IS_MAC else "動画の音声を再生している出力先")).pack(anchor="w")
+    row = ttk.Frame(devices)
     row.pack(fill="x", pady=(4, 12))
     app.live_devices_combo = ttk.Combobox(row, textvariable=app.live_device_name, state="readonly")
     app.live_devices_combo.pack(side="left", fill="x", expand=True)
@@ -65,24 +82,15 @@ def _capture_settings(app, capture):
     app.live_refresh.pack(side="left", padx=(8, 0))
     if IS_MAC:
         from whisper_local.system.platform_support import open_path
-        ttk.Button(capture, text='Macの音声設定手順を開く', command=lambda: open_path(ROOT/'docs/Mac.md')).pack(anchor='w', pady=(0, 8))
-    recording = ttk.Frame(capture)
-    recording.pack(fill="x", pady=(0, 4))
-    ttk.Label(recording, text="保存する内容").pack(side="left", padx=(0, 8))
-    app.live_record_buttons = []
-    for label, value in (("録音のみ", "audio"), ("画面全体を録画", "screen"), ("ウィンドウを録画", "window")):
-        button = ttk.Radiobutton(recording, text=label, variable=app.live_capture_mode, value=value, style='Source.TRadiobutton')
-        button.pack(side="left", padx=(0, 10))
-        app.live_record_buttons.append(button)
-    targets = ttk.Frame(capture)
-    targets.pack(fill="x", pady=(0, 4))
+        ttk.Button(devices, text='Macの音声設定手順を開く', command=lambda: open_path(ROOT/'docs/Mac.md')).pack(anchor='w', pady=(0, 8))
+    targets = app.live_target_panel = ttk.Frame(capture)
     ttk.Label(targets, text="録画する対象").pack(side="left", padx=(0, 8))
     app.live_screen_combo = ttk.Combobox(targets, textvariable=app.live_screen_name, width=27, state="disabled")
     app.live_screen_combo.pack(side="left", fill="x", expand=True)
     app.live_screen_combo.bind("<<ComboboxSelected>>", app.choose_live_recording_target)
     app.live_screen_refresh = ttk.Button(targets, text="一覧を更新", command=app.refresh_live_screens)
     app.live_screen_refresh.pack(side="left", padx=(8, 0))
-    record_hint = ttk.Label(capture, textvariable=app.live_record_status, style="Sub.TLabel", wraplength=720)
+    record_hint = app.live_record_hint = ttk.Label(capture, textvariable=app.live_record_status, style="Sub.TLabel", wraplength=720)
     record_hint.pack(anchor="w", fill="x", pady=(0, 6))
     record_hint.bind("<Configure>", lambda e: record_hint.configure(wraplength=max(300, e.width)))
 

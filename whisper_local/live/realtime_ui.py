@@ -160,10 +160,13 @@ class RealtimeControls(LiveEventHandlers):
     def show_live_preload_status(self):
         if self.proc:
             return
+        tab = self.live_capture_mode.get() == "tab"
         if self.live_preload_phase == "ready":
             device = self.live_preloader.info.get("device", "") if self.live_preloader else ""
             message = f"モデル準備完了 / {device}。停止後も保持します。開始後「取り込み中」になったら動画を再生してください。"
-            if self.live_device_notice:
+            if tab:
+                message = f"モデル準備完了 / {device}。「リアルタイム開始」を押すとChromeでタブを選べます。"
+            elif self.live_device_notice:
                 message = self.live_device_notice + "\nモデル準備完了。音声出力を選ぶと開始できます。"
             if self.live_preloader and self.live_preloader.info.get("speaker_warning"):
                 message += " 話者判別の準備は開始時に再試行します。"
@@ -171,7 +174,7 @@ class RealtimeControls(LiveEventHandlers):
             message = "モデルを準備できません。「準備を再試行」を押してください。 " + self.live_preload_text[:120]
         else:
             message = self.live_preload_text
-        if self.live_device_notice and self.live_preload_phase != "ready":
+        if not tab and self.live_device_notice and self.live_preload_phase != "ready":
             message = self.live_device_notice + "\n" + message
         if self.live_model_warning:
             message = self.live_model_warning + "\n" + message
@@ -208,15 +211,17 @@ class RealtimeControls(LiveEventHandlers):
             busy = bool(self.proc)
             ready = self.live_preload_phase == "ready"
             retry = self.live_preload_phase == "error"
+            tab = self.live_capture_mode.get() == "tab"
+            has_source = tab or (not self.live_devices_loading and self.selected_live_audio_device())
             self.live_start_button.configure(
-                state="normal" if not busy and (retry or (ready and not self.live_devices_loading and self.selected_live_audio_device())) else "disabled",
+                state="normal" if not busy and (retry or (ready and has_source)) else "disabled",
                 text="準備を再試行" if retry and not busy else "モデル準備中…" if not ready and not busy else "リアルタイム開始")
             if hasattr(self, "live_names_button"):
                 self.live_names_button.configure(state="normal" if self.segments and (not busy or self.live_speaker_editable()) else "disabled")
             self.live_stop_button.configure(state="normal" if busy and self.operation == "realtime" else "disabled",
                                             text="処理を中止" if self.live_stop_requested else "停止して保存")
-            self.live_devices_combo.configure(state="disabled" if busy or self.live_devices_loading else "readonly")
-            self.live_refresh.configure(state="disabled" if busy or self.live_devices_loading else "normal")
+            self.live_devices_combo.configure(state="disabled" if tab or busy or self.live_devices_loading else "readonly")
+            self.live_refresh.configure(state="disabled" if tab or busy or self.live_devices_loading else "normal")
             self.live_model_combo.configure(state="disabled" if busy else "readonly")
             self.live_chunk_combo.configure(state="disabled" if busy else "readonly")
             self.live_segmentation_combo.configure(state='disabled' if busy else 'readonly')
@@ -254,6 +259,11 @@ class RealtimeControls(LiveEventHandlers):
         busy = bool(self.proc)
         mode = self.live_capture_mode.get()
         screen = mode in {"screen", "window"}
+        for panel, visible in ((self.live_device_panel, mode != "tab"), (self.live_target_panel, screen)):
+            if visible and not panel.winfo_manager():
+                panel.pack(before=self.live_record_hint, fill="x", pady=(0, 4))
+            elif not visible:
+                panel.pack_forget()
         for button in self.live_record_buttons:
             button.configure(state="disabled" if busy else "normal")
         self.live_screen_combo.configure(state="readonly" if screen and not busy else "disabled")
@@ -287,8 +297,12 @@ class RealtimeControls(LiveEventHandlers):
 
     def change_live_recording_mode(self, *args):
         if self.proc:return
+        was_tab = self.live_targets_mode == "tab"
         self.remember_live_recording_target()
-        self.update_screen_controls()
+        self.update_live_controls()
+        if was_tab and self.live_capture_mode.get() != "tab":
+            self.refresh_live_devices()
+        self.show_live_preload_status()
         self.persist_live_recording_settings()
         self.show_live_recording_hint()
 
@@ -304,6 +318,9 @@ class RealtimeControls(LiveEventHandlers):
             text = self.live_record_settings_error
         elif self.live_target_error:
             text = self.live_target_error
+        elif mode == "tab":
+            text = ("選んだタブの映像と音声だけを録画・文字起こしします。開始後、Chromeで「タブを選んで録画」を押し、"
+                    "「タブの音声も共有」をオンにしてください。タブは毎回選びます。")
         elif mode == "audio":
             text = "録音と文字起こしを保存します。映像は録画しません。この設定は次回も復元します。"
         elif not hasattr(self, "live_screen_combo") or not self.live_screen_combo.winfo_exists() or self.live_screen_combo.current() < 0:
@@ -325,6 +342,12 @@ class RealtimeControls(LiveEventHandlers):
         self.live_targets_mode = mode
         previous = self.live_target_selections.get(mode, {})
         self.live_target_error = ""
+        if mode == "tab":
+            self.live_screens = []
+            self.live_screen_combo.configure(values=[])
+            self.live_screen_name.set("")
+            self.show_live_recording_hint()
+            return
         try:
             from whisper_local.capture.screen_capture import monitors
             from whisper_local.capture.window_capture import windows, window_state
@@ -345,7 +368,7 @@ class RealtimeControls(LiveEventHandlers):
         self.show_live_recording_hint()
 
     def refresh_live_devices(self):
-        if self.proc or self.live_devices_loading:
+        if self.proc or self.live_devices_loading or self.live_capture_mode.get() == "tab":
             return
         self.live_devices_loading = True
         self.live_device_notice = "音声出力を確認しています…"
@@ -567,14 +590,15 @@ class RealtimeControls(LiveEventHandlers):
         overlay.set_layout(self.live_font.get(), self.live_width.get())
 
     def start_live(self):
-        if self.proc or self.live_devices_loading:
+        tab = self.live_capture_mode.get() == "tab"
+        if self.proc or (not tab and self.live_devices_loading):
             return
         if (self.live_preload_phase != "ready" or self.live_preload_key != self.live_model_settings()
                 or not self.live_preloader or not self.live_preloader.alive()):
             self.preload_live_models()
             return
-        choice = self.live_devices_combo.current()
-        if choice < 0 or choice >= len(self.live_devices):
+        device = None if tab else self.selected_live_audio_device()
+        if not tab and device is None:
             messagebox.showerror("音声出力", "一覧を更新して音声の出力先を選んでください。", parent=self.live_window)
             return
         selected_screen = None
@@ -594,10 +618,11 @@ class RealtimeControls(LiveEventHandlers):
                 return
         if selected_screen:
             self.live_target_selections[self.live_capture_mode.get()] = dict(selected_screen)
-        from whisper_local.live.recording_settings import audio_preference
-        self.live_saved_audio_device = audio_preference(self.live_devices[choice])
+        if device:
+            from whisper_local.live.recording_settings import audio_preference
+            self.live_saved_audio_device = audio_preference(device)
         self.persist_live_recording_settings()
-        self.live_active_mode = "screen" if selected_screen else "audio"
+        self.live_active_mode = "tab" if tab else "screen" if selected_screen else "audio"
         self.live_screen_failed = False
         review = getattr(self, "voice_review", None)
         if review and not review.closed:
@@ -614,7 +639,7 @@ class RealtimeControls(LiveEventHandlers):
         overlay = self.ensure_overlay()
         overlay.clear()
         self.apply_live_overlay_display()
-        request = {"operation": "realtime", "device": self.live_devices[choice],
+        request = {"operation": "realtime", "device": device,
                    "recording_mode": self.live_active_mode, "screen_monitor": selected_screen,
                    "model": LIVE_MODELS[self.live_model.get()],
                    "language": LANG_OPTIONS[self.language.get()], "prompt": self.prompt.get("1.0", "end-1c").strip(),
@@ -651,7 +676,7 @@ class RealtimeControls(LiveEventHandlers):
             return False
         self.live_stop_requested = True
         (self.job / "stop-live").touch()
-        self.stage = "録画・録音を停止し、MP4と残りの認識結果を保存しています…" if self.live_active_mode == "screen" else "音声の取り込みを停止し、残りの認識結果を保存しています…"
+        self.stage = "録画・録音を停止し、MP4と残りの認識結果を保存しています…" if self.live_active_mode in {"screen", "tab"} else "音声の取り込みを停止し、残りの認識結果を保存しています…"
         self.live_message.set(self.stage)
         self.cancel_button.configure(text="処理を中止", state="normal")
         self.update_live_controls()

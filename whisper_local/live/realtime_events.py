@@ -59,6 +59,28 @@ class LiveEventHandlers:
             self._receive_preload(event)
         elif kind == 'live_devices':
             self._receive_devices(event)
+        elif kind == 'live_open_tab':
+            if self.live_active_mode == 'tab' and self.proc and not self.live_stop_requested:
+                from whisper_local.capture.chrome_tab import open_chrome
+                self.live_message.set('Chromeで「タブを選んで録画」を押してください。')
+                try:
+                    open_chrome(event['port'], event['token'])
+                except Exception:
+                    from tkinter import messagebox
+                    self.stop_live()
+                    self.window_settings.show('main', self.root)
+                    messagebox.showerror('Chromeタブを録画', 'Google Chromeを開けません。インストールを確認してください。', parent=self.root)
+        elif kind == 'live_tab_cancelled':
+            self.completed = True  # No new result. Leave the existing transcript and media intact.
+            self.stage = event['message'] or 'タブの録画をキャンセルしました。'
+            self.window_settings.show('main', self.root)
+            self.window_settings.show('realtime', self.live_window)
+            for button in self.export_buttons:
+                button.configure(state='normal' if self.segments else 'disabled')
+            if event['message']:
+                from tkinter import messagebox
+                self.failed = True
+                messagebox.showerror('タブ録画を開始できません', self.stage, parent=self.live_window)
         elif kind == 'live_ready':
             self._capture_started(event)
         elif kind == 'live_meter':
@@ -92,7 +114,7 @@ class LiveEventHandlers:
 
     def _receive_devices(self, event):
         self.live_devices_loading = False
-        if self.proc:
+        if self.proc or self.live_capture_mode.get() == 'tab':
             return
         self.live_devices = event.get("devices", [])
         if self.live_window and self.live_window.winfo_exists():
@@ -128,6 +150,8 @@ class LiveEventHandlers:
         self.live_phase = "capturing"
         self.live_active_mode = event.get("recording_mode", "audio")
         label = "取り込み中・画面録画ON" if self.live_active_mode == "screen" else "取り込み中・録音のみ"
+        if self.live_active_mode == 'tab':
+            label = "取り込み中・Chromeタブを録画"
         self.stage = f"{label} / {event['device']} — 動画を再生してください。"
         self.live_message.set(self.stage)
         if self.history_visible.get():
@@ -143,6 +167,9 @@ class LiveEventHandlers:
         self.live_level.set(event["level"])
         seconds = int(event["seconds"])
         if self.live_recording and not self.live_stop_requested:
+            if self.live_active_mode == 'tab':
+                self.live_message.set(f"録画中 {seconds // 60:02}:{seconds % 60:02}・選んだChromeタブの映像と音声のみ")
+                return
             label = "画面録画停止・録音は継続" if self.live_screen_failed else "画面録画ON" if self.live_active_mode == "screen" else "録音のみ"
             self.live_message.set(f"取り込み中 {seconds // 60:02}:{seconds % 60:02}・{label} / 音量が動かないときは出力先を確認してください。")
 

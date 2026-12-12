@@ -1,5 +1,6 @@
-"""WASAPI loopback capture. Only the explicitly selected output device is opened."""
+"""Shared live PCM processing and capture of a selected playback device."""
 from __future__ import annotations
+from contextlib import contextmanager
 from whisper_local.system.platform_support import IS_MAC
 import audioop
 import queue
@@ -72,7 +73,7 @@ class Chunker:
             self.core = self.total
         self.start = None
 
-class LoopbackCapture:
+class AudioCapture:
     def __init__(self, device, output, chunks, stopped, seconds=2, meter=lambda **kw: None):
         self.device, self.output, self.chunks, self.stopped = device, output, chunks, stopped
         self.seconds, self.meter = seconds, meter
@@ -127,23 +128,75 @@ class LoopbackCapture:
                 chunker.activity.configure(self.profile.key)
 
     def run(self):
-        if IS_MAC:
-            from whisper_local.system import mac_audio as pa
-        else:
-            import pyaudiowpatch as pa
-        raw = queue.Queue(maxsize=128)
-        overflow = threading.Event()
-        audio = stream = writer = chunker = activity = None
-        last_meter = 0
-        converter = None
-        epoch = time.monotonic()
-        stop_time = None
+        try:
+            self.capture()
+        except Exception as exc:
+            self.error = str(exc) or '音声を取り込めませんでした。'
+        finally:
+            self.done.set()
+            self.chunks.put(None)
+
+    @contextmanager
+    def pcm_stream(self):
+        """Flush before submitting offsets. The recognizer reads this WAV while we write it."""
+        activity = writer = chunker = None
         try:
             if self.segmentation == 'utterance':
                 from whisper_local.recognition.speech_gate import SpeechActivity
                 from whisper_local.recognition.asr import ROOT
                 activity = SpeechActivity(ROOT/'models', self.profile.key)
                 activity.prepare(stopped=self.stopped)
+            writer = wave.open(str(self.output), "wb")
+            writer.setnchannels(1)
+            writer.setsampwidth(2)
+            writer.setframerate(RATE)
+            chunker = (UtteranceChunker(self.chunks.put, self.seconds, self.profile.key, activity,
+                                       pause_seconds=self.pause_seconds, max_utterance_seconds=self.max_utterance_seconds)
+                       if self.segmentation == 'utterance' else Chunker(
+                           lambda *chunk: self.chunks.put(chunk), self.seconds, self.profile.key))
+            activity_warning = ''
+
+            def write_pcm(pcm):
+                nonlocal activity_warning
+                writer.writeframes(pcm)
+                writer._file.flush()
+                self.update_chunker(chunker)
+                chunker.feed(pcm)
+                self.total += len(pcm) // 2
+                if activity and activity.warning != activity_warning:
+                    activity_warning = activity.warning
+                    self.meter(seconds=self.total/RATE, level=0, segmentation_warning=activity_warning)
+
+            yield write_pcm
+        finally:
+            try:
+                if chunker:
+                    chunker.finish()
+            finally:
+                if writer:
+                    writer.close()
+                if activity:
+                    activity.close()
+
+
+class LoopbackCapture(AudioCapture):
+    def capture(self):
+        with self.pcm_stream() as write_pcm:
+            self._loopback(write_pcm)
+
+    def _loopback(self, write_pcm):
+        if IS_MAC:
+            from whisper_local.system import mac_audio as pa
+        else:
+            import pyaudiowpatch as pa
+        raw = queue.Queue(maxsize=128)
+        overflow = threading.Event()
+        audio = stream = None
+        last_meter = 0
+        converter = None
+        epoch = time.monotonic()
+        stop_time = None
+        try:
             audio = pa.PyAudio()
             info = audio.get_device_info_by_index(int(self.device["index"]))
             if not info.get("isLoopbackDevice") or info["name"] != self.device["name"]:
@@ -160,30 +213,10 @@ class LoopbackCapture:
             stream = audio.open(format=pa.paFloat32, channels=channels, rate=rate, input=True,
                                 input_device_index=int(info["index"]), frames_per_buffer=max(256, rate // 10),
                                 stream_callback=callback, start=False)
-            writer = wave.open(str(self.output), "wb")
-            writer.setnchannels(1); writer.setsampwidth(2); writer.setframerate(RATE)
-            def submit(a, b, core):
-                writer._file.flush()
-                self.chunks.put((a, b, core))
-            chunker = (UtteranceChunker(self.chunks.put, self.seconds, self.profile.key, activity,
-                                       pause_seconds=self.pause_seconds, max_utterance_seconds=self.max_utterance_seconds)
-                       if self.segmentation == 'utterance' else Chunker(submit, self.seconds, self.profile.key))
             epoch = time.monotonic()
             self.epoch = epoch
             stream.start_stream()
             self.ready.set()
-            activity_warning = ''
-            def write_pcm(pcm):
-                nonlocal activity_warning
-                writer.writeframes(pcm)
-                writer._file.flush()
-                self.update_chunker(chunker)
-                chunker.feed(pcm)
-                self.total += len(pcm) // 2
-                if activity and activity.warning != activity_warning:
-                    activity_warning = activity.warning
-                    self.meter(seconds=self.total/RATE,level=0,segmentation_warning=activity_warning)
-
             def silence_until(seconds):
                 missing = max(0, round(seconds * RATE) - self.total)
                 while missing:
@@ -225,13 +258,7 @@ class LoopbackCapture:
                 if now - last_meter >= .5:
                     self.meter(seconds=self.total / RATE, level=min(100, audioop.rms(pcm, 2) * 100 / 4000))
                     last_meter = now
-        except Exception as exc:
-            self.error = str(exc)
         finally:
-            if chunker:
-                # Finalize the captured tail even on a device disconnect.
-                chunker.finish()
-            if activity:activity.close()
             if stream:
                 try:
                     stream.close()
@@ -239,7 +266,3 @@ class LoopbackCapture:
                     pass
             if audio:
                 audio.terminate()
-            if writer:
-                writer.close()
-            self.done.set()
-            self.chunks.put(None)

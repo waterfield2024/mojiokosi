@@ -31,6 +31,7 @@ jobs:
       - name: Mac adapter and Whisper runtime tests
         run: |
           .venv-macos/bin/python -m unittest discover -s tests -p test_macos.py -v
+          .venv-macos/bin/python -m unittest discover -s tests -p test_chrome_tab.py -v
           .venv-macos/bin/python -m unittest discover -s tests -p test_whisper_runtime.py -v
       - name: Saved transcript library
         run: .venv-macos/bin/python tests/library_smoke.py

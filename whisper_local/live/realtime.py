@@ -161,6 +161,9 @@ def _prepare_recording(request, job):
     rules = normalize_rules(request.get("correction_rules", []))
     if rules:
         prompt = (prompt + " " + "、".join(r["after"] for r in rules))[:1400]
+    recording_mode = request.get("recording_mode", "audio")
+    if recording_mode not in {"audio", "screen", "tab"}:
+        raise ValueError("録音・録画の選択が正しくありません。")
     title = datetime.now().strftime("リアルタイム_%Y%m%d_%H%M%S")
     folder = RESULTS / (title + "_" + job.name[:6])
     folder.mkdir(parents=True, exist_ok=True)
@@ -170,20 +173,20 @@ def _prepare_recording(request, job):
     data = {"title": title, "mode": "realtime", "source": str(wav), "audio_file": str(wav),
             "model": model, "language": recognition_language(model, request.get("language", "ja")), "prompt": prompt,
             "segments": [], "speakers": {}, "live_incomplete": True, "recording_complete": False,
-            "recording_device": request["device"]["name"]}
+            "recording_mode": recording_mode,
+            "recording_device": "Chromeタブの音声" if recording_mode == "tab" else request["device"]["name"]}
     data['live_previous_text'] = use_previous
     data['live_organize'] = organize
     data['live_diarize'] = request.get('live_diarize', True)
     data['segmentation'] = segmentation
     data['pause_seconds'] = pause_seconds
     data['max_utterance_seconds'] = max_utterance_seconds
-    # A checkpoint exists even if capture or the engine later fails.
-    write_json(folder / "result.json", data)
-    emit("checkpoint", result_path=str(folder / "result.json"))
-    recording_mode = request.get("recording_mode", "audio")
-    if recording_mode not in {"audio", "screen"}:
-        raise ValueError("録音・録画の選択が正しくありません。")
-    data["recording_mode"] = recording_mode
+    # A cancelled picker should leave the previous transcript open.
+    if recording_mode == "tab":
+        data["screen_recording"] = {"complete": False, "kind": "tab"}
+    else:
+        write_json(folder / "result.json", data)
+        emit("checkpoint", result_path=str(folder / "result.json"))
     if recording_mode == "screen":
         data["screen_recording"] = {"complete": False, "monitor": request.get("screen_monitor", {})}
     use_overlap = request.get('live_overlap', True)
@@ -303,6 +306,7 @@ class _LiveSession:
 
     def _start_capture(self):
         data = self.data
+        tab = data['recording_mode'] == 'tab'
         if data['recording_mode'] == 'screen':
             from whisper_local.capture.screen_capture import ScreenRecorder, validate_target
             selected = validate_target(self.request.get('screen_monitor') or {})
@@ -310,8 +314,16 @@ class _LiveSession:
             self.emit('live_recording_status', text='選んだ対象の録画を準備しています…')
             self.recorder = ScreenRecorder(selected, self.folder, self.stopped,
                                            lambda text: self.emit('live_recording_status', text=text))
-        self.capture = LoopbackCapture(self.request['device'], self.wav, self.chunks, self.stopped, self.seconds,
-                                       lambda **values: self.emit('live_meter', **values))
+        def meter(**values):
+            self.emit('live_meter', **values)
+
+        if tab:
+            from whisper_local.capture.chrome_tab import ChromeTabCapture
+            self.status('Chromeでタブを選び、「タブの音声も共有」をオンにしてください。')
+            self.capture = ChromeTabCapture(None, self.wav, self.chunks, self.stopped, self.seconds, meter,
+                folder=self.folder, launch=lambda port, token: self.emit('live_open_tab', port=port, token=token))
+        else:
+            self.capture = LoopbackCapture(self.request['device'], self.wav, self.chunks, self.stopped, self.seconds, meter)
         self.capture.set_sensitivity(self.sensitivity, self.job / 'speech-control.json')
         self.capture.set_segmentation(data['segmentation'], pause_seconds=data['pause_seconds'],
             control_path=self.job / 'pause-control.json', max_utterance_seconds=data['max_utterance_seconds'],
@@ -323,15 +335,22 @@ class _LiveSession:
             if self.stopped():
                 raise LiveStopped()
             if self.capture.done.is_set():
+                if tab and not self.capture.error:
+                    raise LiveStopped()
                 raise RuntimeError(self.capture.error or '音声を取り込めませんでした。')
-            if time.monotonic() > deadline:
+            if not tab and time.monotonic() > deadline:
                 raise LiveStopped()
         data['device'] = self.recognizer.device
-        if self.recorder:
+        if tab:
+            data['screen_recording'].update(self.capture.details)
+            self.emit('live_recording_status', text='共有したChromeタブの映像と音声だけを録画中です。')
+        elif self.recorder:
             self.recorder.start(self.capture)
             data['screen_recording'].update({k: self.recorder.details[k] for k in ('width', 'height', 'fps')})
             self.emit('live_recording_status', text=f"録画中：{selected['label'][:65]}。停止後に字幕を付けてMP4保存できます。")
         self.checkpoint()
+        if tab:
+            self.emit('checkpoint', result_path=str(self.folder / 'result.json'))
         self.emit('live_ready', result_path=str(self.folder / 'result.json'), device=self.recognizer.device,
                   device_name=data['recording_device'], recording_mode=data['recording_mode'],
                   model_processes=self.models.info() if self.models else {})
@@ -505,13 +524,21 @@ class _LiveSession:
 
     def _finish_screen_recording(self):
         screen = self.data['screen_recording']
+        tab = self.data['recording_mode'] == 'tab'
         try:
-            if self.recorder.monitor and self.capture and self.capture.done.is_set() and self.capture.total:
+            if (tab or self.recorder.monitor) and self.capture and self.capture.done.is_set() and self.capture.total:
                 duration = self.capture.total / RATE
-                video = self.recorder.finish(self.wav, duration)
+                if tab:
+                    self.status('タブの録画を停止しました。MP4を保存しています…')
+                    self.emit('live_recording_status', text='Chromeタブの映像と音声をMP4に保存しています…')
+                    video = self.capture.finish_video()
+                    details = self.capture.details
+                else:
+                    video = self.recorder.finish(self.wav, duration)
+                    details = self.recorder.details
                 screen.update(complete=True, file=video.relative_to(self.folder).as_posix(),
-                              frames=self.recorder.details.get('frames'), duration=duration,
-                              stop_reason=self.recorder.details.get('stop_reason', 'user_stop'))
+                              frames=details.get('frames'), duration=duration,
+                              stop_reason=details.get('stop_reason', 'user_stop'))
                 self.data.update(video_source=str(video), video_export_mode='recorded_screen')
             else:
                 screen['error'] = '画面録画は完了していません。'
@@ -519,7 +546,11 @@ class _LiveSession:
             screen['error'] = str(exc)
             self.emit('live_recording_status', text='録画を完了できませんでした。録音と文字起こしは保存します。')
         finally:
-            self.recorder.close()
+            if self.recorder:
+                self.recorder.close()
+
+    def tab_not_started(self):
+        return self.data['recording_mode'] == 'tab' and not (self.capture and self.capture.ready.is_set())
 
     def close(self):
         from whisper_local.core.engine import save_result
@@ -529,7 +560,10 @@ class _LiveSession:
             if not self.capture.done.is_set():
                 self.error = self.error or '録音の終了を確認できませんでした。'
             self.data['duration'] = self.capture.total / RATE
-        if self.recorder:
+        if self.data['recording_mode'] == 'tab' and self.capture and self.capture.ready.is_set():
+            self.emit('live_stopped')
+            self._finish_screen_recording()
+        elif self.recorder:
             self._finish_screen_recording()
         if self.inference:
             self.inference.shutdown(wait=True, cancel_futures=True)
@@ -545,6 +579,15 @@ class _LiveSession:
                 self.recognizer.close()
             if self.diarizer:
                 self.diarizer.close()
+        if self.tab_not_started():
+            # Only remove empty directories created for this session.
+            if not self.wav.exists():
+                try:
+                    self.wav.parent.rmdir()
+                    self.folder.rmdir()
+                except OSError:
+                    pass
+            return
         self._read_boundaries()
         capture = self.capture
         self.data['recording_complete'] = bool(capture and capture.done.is_set() and not capture.error and self.wav.is_file())
@@ -564,7 +607,8 @@ def _finish_transcript(session):
     from whisper_local.corrections.corrections import replace_segments
     data, folder, wav, capture = session.data, session.folder, session.wav, session.capture
     request, rules, error = session.request, session.rules, session.error
-    emit("live_stopped")
+    if data['recording_mode'] != 'tab':
+        emit("live_stopped")
     if wav.is_file() and capture and capture.total:
         try:
             data["audio_file"] = cache_audio(wav, folder)
@@ -619,6 +663,9 @@ def run_live(request, job, models=None):
         session.error = str(exc)
     finally:
         session.close()
+    if session.tab_not_started():
+        session.emit('live_tab_cancelled', message=session.error or '')
+        return
     _finish_transcript(session)
 
 

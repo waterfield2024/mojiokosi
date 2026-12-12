@@ -4,7 +4,7 @@ import ntpath
 import os
 from pathlib import Path
 
-MODES = {"audio", "screen", "window"}
+MODES = {"audio", "screen", "window", "tab"}
 CHUNK_SECONDS = (2, 3, 5, 8)
 
 

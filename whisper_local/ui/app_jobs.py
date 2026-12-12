@@ -145,14 +145,16 @@ class JobControls:
         try:
             with (job / "worker.log").open("w", encoding="utf-8") as log:
                 for line in proc.stdout:
-                    log.write(line)
-                    log.flush()
                     try:
                         event = json.loads(line)
                         if isinstance(event, dict) and "kind" in event:
                             self.events.put(event)
+                            if event["kind"] == "live_open_tab":
+                                continue  # The short-lived tab session key never belongs in logs.
                     except (ValueError, TypeError):
                         pass
+                    log.write(line)
+                    log.flush()
         finally:
             proc.stdout.close()
             code = proc.wait()

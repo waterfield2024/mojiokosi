@@ -9,7 +9,7 @@
 | 直下 | Windowsの `start.cmd`、Macの `start.command`、起動・セットアップ・更新復旧の入口、利用案内 |
 | `whisper_local/ui`、`core` | メイン画面、テーマ、更新画面、処理の振り分けとメディアの読み込み |
 | `whisper_local/recognition` | 音声の区切り、認識処理。モデル固有の実装は `whisper`、`granite`、`haas` に分かれています |
-| `whisper_local/live`、`capture`、`noise` | リアルタイム文字起こし、画面とウィンドウの録画、ノイズ除去 |
+| `whisper_local/live`、`capture`、`noise` | リアルタイム文字起こし、画面・ウィンドウ・Chromeタブの録画、ノイズ除去 |
 | `whisper_local/speakers`、`overlap` | 話者判別と声の記憶、同時発話の分離 |
 | `whisper_local/corrections`、`comparison`、`library` | 校正と辞書、モデル比較、履歴と記事の検索 |
 | `whisper_local/subtitles`、`video` | 字幕表示とタイムライン、映像のプレビューとMP4出力 |

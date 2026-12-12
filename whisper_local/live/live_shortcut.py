@@ -162,8 +162,9 @@ class LiveShortcut:
             app.refresh_live_screens()
             app.refresh_live_devices()
             app.preload_live_models()
-        if app.live_devices_loading: return
-        if not app.selected_live_audio_device():
+        tab = app.live_capture_mode.get() == 'tab'
+        if not tab and app.live_devices_loading: return
+        if not tab and not app.selected_live_audio_device():
             self.pending = False
             self.reveal_settings('前回の音声出力が見つかりません。出力先を選び直してください。')
             return

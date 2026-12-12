@@ -42,6 +42,13 @@ CPUで動かしたい場合は `bash setup.command --device cpu`、自動に戻�
 
 ## Macで再生中の動画をリアルタイム文字起こし
 
+### Google Chromeのタブだけを録画する場合
+
+「PC音声をリアルタイム…」で「Chromeタブを録画」を選び、「リアルタイム開始」を押します。Chromeで開く録画ページの「タブを選んで録画」を押して動画のタブを選び、「タブの音声も共有」をオンにして共有してください。
+このモードではBlackHoleや複数出力装置の設定は不要です。録画ページを開いたまま動画を再生し、終了時はChromeの「共有を停止」かWhisperの「停止して保存」を押します。
+
+### Macの再生音声全体を取り込む場合
+
 Windowsの音声ループバックに相当する経路として、[BlackHole公式](https://github.com/ExistentialAudio/BlackHole)の2ch版を使います。
 **Macのマイクへ自動で切り替わることはありません。**
 
