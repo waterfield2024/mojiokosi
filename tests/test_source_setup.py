@@ -18,9 +18,41 @@ os.environ['WHISPER_LEGACY_DATA_DIR'] = str(Path(DATA.name) / 'empty-legacy')
 
 import asr
 import setup_local
+import speaker_model
 
 
 class Downloads(unittest.TestCase):
+    def test_speaker_exports_share_existing_profiles_and_are_cached_offline(self):
+        from speaker_memory import match_samples, model_signature
+        old, new = b'old producer + weights', b'new producer + weights'
+        digests = tuple(hashlib.sha256(data).hexdigest() for data in (old, new))
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(speaker_model, 'EMBEDDING_DIGESTS', digests), \
+                patch.object(speaker_model, 'PROFILE_ID', digests[0]), \
+                patch.object(setup_local, 'SEGMENTATION_SHA256', hashlib.sha256(b'seg').hexdigest()):
+            root = Path(folder)
+            target = root / 'models/speakers/embedding.onnx'
+            target.parent.mkdir(parents=True)
+            (target.parent / 'segmentation.onnx').write_bytes(b'seg')
+            profile = dict(name='佐藤', model=digests[0], embedding=[1., 0.], seconds=5.)
+            for data in (old, new):
+                with self.subTest(export=data):
+                    target.unlink(missing_ok=True)
+                    with patch('urllib.request.urlopen', return_value=io.BytesIO(data)) as request:
+                        setup_local.prepare_speakers(root)
+                        setup_local.prepare_speakers(root)
+                        request.assert_called_once()
+                    self.assertEqual(target.read_bytes(), data)
+                    sample = dict(profile, model=model_signature(target))
+                    match = match_samples({'voice': sample}, {'stored': profile})
+                    self.assertEqual(match['voice']['name'], '佐藤')
+            target.write_bytes(b'unrelated model')
+            self.assertNotEqual(model_signature(target), profile['model'])
+            with patch('urllib.request.urlopen', return_value=io.BytesIO(new + b'!')), \
+                    self.assertRaisesRegex(RuntimeError, 'checksum'):
+                setup_local.prepare_speakers(root)
+            self.assertEqual(target.read_bytes(), b'unrelated model')
+
     def test_bad_download_keeps_previous_file(self):
         with tempfile.TemporaryDirectory() as folder:
             target = Path(folder) / 'asset'

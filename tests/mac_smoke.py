@@ -82,6 +82,21 @@ pcm = job/'speech.wav'
 subprocess.run(['/usr/bin/say', '-o', str(speech), 'Hello. This is a test of local speech recognition on a Mac.'], check=True)
 subprocess.run([str(tool_path('ffmpeg')), '-hide_banner', '-loglevel', 'error', '-i', str(speech),
                 '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', str(pcm)], check=True)
+import numpy as np
+import sherpa_onnx as so
+from speaker_memory import model_signature
+embedding = ROOT / 'models/speakers/embedding.onnx'
+assert model_signature(embedding) == '1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b'
+extractor = so.SpeakerEmbeddingExtractor(so.SpeakerEmbeddingExtractorConfig(model=str(embedding)))
+stream = extractor.create_stream()
+with wave.open(str(pcm)) as source:
+    stream.accept_waveform(16000, np.frombuffer(source.readframes(source.getnframes()), dtype='<i2').astype('float32') / 32768)
+stream.input_finished()
+assert extractor.is_ready(stream)
+features = np.asarray(extractor.compute(stream))
+assert features.shape == (512,) and np.isfinite(features).all() and np.linalg.norm(features) > 0
+print('Mac speaker embedding and compatibility with saved voice profiles: OK')
+
 recognizer = WhisperHFRecognizer('base', 'en', '', 'auto', job, print)
 try:
     import torch
@@ -127,7 +142,6 @@ print('Mac Japanese ASS subtitles -> MP4: OK')
 
 # The separator uses CPU in its background process, leaving Metal for live ASR.
 from overlap_model import Separator
-import numpy as np
 separator = Separator(ROOT/'models', print)
 separated = separator.separate(np.zeros(16000, dtype='float32'))
 assert separated.shape == (2, 16000) and np.isfinite(separated).all()

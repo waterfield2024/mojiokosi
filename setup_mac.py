@@ -15,7 +15,8 @@ from platform_support import environment_python, tool_path
 ROOT = Path(__file__).resolve().parent
 STATE = ROOT / '.setup-macos.json'
 INPUTS = ('setup_mac.py', 'run.py', 'platform_support.py', 'requirements-macos.txt',
-          'whisper_hf_manifest.json', 'granite_model_manifest.json', 'haas_model_manifest.json', 'speech_gate.py')
+          'whisper_hf_manifest.json', 'granite_model_manifest.json', 'haas_model_manifest.json', 'speech_gate.py',
+          'speaker_model.py')
 
 
 def fingerprint():

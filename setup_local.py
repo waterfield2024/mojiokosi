@@ -18,6 +18,8 @@ import tempfile
 import urllib.request
 import venv
 
+import speaker_model
+
 ROOT = Path(__file__).resolve().parent
 TORCH_VERSION = '2.14.1'
 TORCHAUDIO_VERSION = '2.11.1'
@@ -29,7 +31,7 @@ SEGMENTATION_SHA256 = '220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e9
 SPEAKER_RELEASE = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/'
 SETUP_INPUTS = ('setup_local.py', 'run.py', 'portable_runtime.py', 'requirements.txt', 'requirements-lock.txt',
                 'whisper_hf_manifest.json', 'granite_model_manifest.json', 'haas_model_manifest.json',
-                'reuse_assets.py', 'reuse_model/config.json', 'speech_gate.py', 'speech_preferences.py')
+                'reuse_assets.py', 'reuse_model/config.json', 'speech_gate.py', 'speech_preferences.py', 'speaker_model.py')
 
 
 def fingerprint(root=ROOT):
@@ -136,10 +138,11 @@ def sha256(path):
     return result.hexdigest()
 
 
-def download(url, target, digest):
+def download(url, target, digest: str | tuple[str, ...]):
     """Verify before replacing; partial downloads never become installed files."""
     target = Path(target)
-    if target.is_file() and sha256(target) == digest:
+    accepted = (digest,) if isinstance(digest, str) else digest
+    if target.is_file() and sha256(target) in accepted:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
     request = urllib.request.Request(url, headers={'User-Agent': 'WhisperLocal-Setup/1.0'})
@@ -154,7 +157,7 @@ def download(url, target, digest):
             temporary.unlink(missing_ok=True)
             raise
     try:
-        if sha256(temporary) != digest:
+        if sha256(temporary) not in accepted:
             raise RuntimeError(f'Download checksum mismatch: {target.name}')
         os.replace(temporary, target)
     finally:
@@ -188,7 +191,7 @@ def prepare_speakers(root=ROOT):
             finally:
                 temporary.unlink(missing_ok=True)
     download(SPEAKER_RELEASE + 'speaker-recongition-models/3dspeaker_speech_eres2net_base_sv_zh-cn_3dspeaker_16k.onnx',
-             folder / 'embedding.onnx', '1a331345f04805badbb495c775a6ddffcdd1a732567d5ec8b3d5749e3c7a5e4b')
+             folder / 'embedding.onnx', speaker_model.EMBEDDING_DIGESTS)
 
 
 def nvidia_available():

@@ -2,13 +2,13 @@
 from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime, timezone
-import hashlib
 import json
 import os
 from pathlib import Path
 import time
 import uuid
 import numpy as np
+from speaker_model import model_signature
 from speaker_pool import PoolStore, validate_pool, retract
 
 MIN_SECONDS = 3.0
@@ -26,13 +26,6 @@ def vector(value):
     if norm < 1e-8:
         raise ValueError("声の特徴を取得できませんでした。")
     return v / norm
-
-def model_signature(model):
-    h = hashlib.sha256()
-    with Path(model).open("rb") as f:
-        while block := f.read(1024 * 1024):
-            h.update(block)
-    return h.hexdigest()
 
 def valid_name(name):
     name = str(name).strip()
