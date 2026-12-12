@@ -409,6 +409,56 @@ def style_change(widget, role):
     widget.tag_configure("change", background=c[role], foreground=c[role + "_ink"])
 
 
+class MainViewport(tk.Canvas):
+    """Keep the transcript usable even when the controls outgrow the screen."""
+    def __init__(self, root):
+        super().__init__(root, highlightthickness=0, borderwidth=0, background=palette(root)["page"])
+        self._whisper_refresh_tags = lambda: self.configure(background=palette(self)["page"])
+        # Give the page at least the viewport height. Grid then stretches the
+        # transcript on tall screens, or requests its natural height on short ones.
+        self.page = ttk.Frame(self, style="App.TFrame")
+        self.page.columnconfigure(0, weight=1)
+        self.item = self.create_window(0, 0, window=self.page, anchor="nw")
+        self.scrollbar = ttk.Scrollbar(self, orient="vertical", command=self.yview)
+        self.bind("<Configure>", self._resize)
+        self.page.bind("<Configure>", self._fit_page)
+        root.bind("<MouseWheel>", self._wheel, add="+")
+        root.bind("<FocusIn>", self._reveal, add="+")
+        self.configure(yscrollcommand=self.scrollbar.set)
+
+    def _resize(self, event):
+        self.itemconfigure(self.item, width=event.width)
+        self.page.rowconfigure(0, minsize=event.height)
+        self._fit_page()
+
+    def _fit_page(self, event=None):
+        height = self.page.winfo_height()
+        self.configure(scrollregion=(0, 0, self.winfo_width(), height))
+        if height > self.winfo_height():
+            # The right margin of the cards leaves room without changing their width.
+            self.scrollbar.place(relx=1, y=0, anchor="ne", relheight=1)
+        else:
+            self.scrollbar.place_forget()
+            self.yview_moveto(0)
+
+    def _wheel(self, event):
+        if not isinstance(event.widget, tk.Misc) or event.widget.winfo_class() in {"Treeview", "Text", "TCombobox", "TSpinbox"}:
+            return
+        if self.scrollbar.winfo_ismapped():
+            pixels = event.delta * (8 if IS_MAC else 36 / 120)
+            self.yview_moveto((self.canvasy(0) - pixels) / self.page.winfo_height())
+
+    def _reveal(self, event):
+        widget = event.widget
+        if not self.scrollbar.winfo_ismapped() or not str(widget).startswith(str(self.page) + "."):
+            return
+        top = widget.winfo_rooty() - self.winfo_rooty()
+        bottom = top + widget.winfo_height() - self.winfo_height()
+        if top < 0 or bottom > 0:
+            offset = top - 6 if top < 0 else bottom + 6
+            self.yview_moveto((self.canvasy(0) + offset) / self.page.winfo_height())
+
+
 class TranscriptTree(ttk.Treeview):
     """An unobtrusive empty state and alternating rows, with normal Treeview APIs."""
     def __init__(self, master, **kwargs):

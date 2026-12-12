@@ -47,7 +47,7 @@ from file_segmentation_ui import FileSegmentationControls
 from context_ai import ensure_segment_ids
 from speakers import normalize_names
 from asr import COMPUTE_OPTIONS, load_compute, save_compute
-from ui_theme import (FONT, ThemeController, action_icon, brand, section_title, style_text, TranscriptTree,
+from ui_theme import (FONT, ThemeController, action_icon, brand, section_title, style_text, MainViewport, TranscriptTree,
                       THEME_OPTIONS, load_theme, save_theme)
 
 from recognition_models import FILE_MODELS as MODEL_OPTIONS,model_hint
@@ -108,8 +108,10 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         self.theme_controller = ThemeController(r, mode)
         heading = ttk.Frame(r, padding=(22, 10), style="Mast.TFrame")
         heading.pack(fill="x")
-        outer = ttk.Frame(r, padding=(18, 12), style="App.TFrame")
-        outer.pack(fill="both", expand=True)
+        self.main_viewport = MainViewport(r)
+        self.main_viewport.pack(fill="both", expand=True)
+        outer = ttk.Frame(self.main_viewport.page, padding=(18, 12), style="App.TFrame")
+        outer.grid(row=0, column=0, sticky="nsew")
         outer.columnconfigure(0, weight=1)
         outer.rowconfigure(4, weight=1)
         heading.columnconfigure(0, weight=1)
@@ -212,7 +214,7 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         table_frame = ttk.Frame(result_box)
         table_frame.pack(fill="both", expand=True)
         self.table = TranscriptTree(table_frame, columns=("start", "end", "speaker", "text"),
-                                    displaycolumns=("speaker", "start", "end", "text"), show="headings", selectmode="browse", height=7)
+                                    displaycolumns=("speaker", "start", "end", "text"), show="headings", selectmode="browse", height=3)
         for key, title, col_width in (("start", "開始", 80), ("end", "終了", 80), ("speaker", "話者（？は要確認）", 160), ("text", "文字起こし結果", 540)):
             self.table.heading(key, text=title, anchor="w")
             self.table.column(key, width=col_width, minwidth=70, stretch=key == "text")
@@ -267,6 +269,20 @@ class App(SpeakerMemoryControls, SpeakerControls, CorrectionControls, ContextCon
         self.update_button.pack(side="right")
         self.update_notice = tk.StringVar()
         ttk.Label(footer, textvariable=self.update_notice, style="App.Sub.TLabel").pack(side="right", padx=(0, 12))
+
+        def fit_spacing(event):
+            # Use the available height for transcript rows before adding margins.
+            gap = max(5, min(12, (event.height - 670) // 10))
+            outer.configure(padding=(18, gap))
+            source_box.configure(padding=(16, gap))
+            result_box.configure(padding=(16, gap))
+            output_box.configure(padding=(16, min(8, gap)))
+            controls.grid_configure(pady=(min(10, gap), 0))
+            progress_area.grid_configure(pady=(min(8, gap), min(9, gap)))
+            output_box.grid_configure(pady=(min(10, gap), 0))
+            footer.grid_configure(pady=(min(8, gap), 0))
+
+        self.main_viewport.bind("<Configure>", fit_spacing, add="+")
         r.update_idletasks()
         r.geometry(f"{width}x{height}+{max(0, (r.winfo_screenwidth() - width) // 2)}+{max(0, (r.winfo_screenheight() - height) // 3)}")
         self.window_settings.attach(r, "main")

@@ -170,7 +170,27 @@ def check_file_segmentation(app, root, folder):
                                app.start_button, app.cancel_button, app.compare_button, app.live_button):
                     assert widget.winfo_ismapped()
                     assert widget.winfo_rootx() + widget.winfo_width() <= root.winfo_rootx() + root.winfo_width()
-                assert app.table.winfo_height() >= 65, app.table.winfo_height()
+                assert app.table.winfo_ismapped() and app.table.winfo_height() >= 100, (
+                    root.geometry(), app.table.winfo_geometry(), app.main_viewport.page.winfo_geometry())
+        # Simulate the usable height of a small display, even on a large runner.
+        viewport = app.main_viewport
+        minimum = root.minsize()
+        try:
+            root.minsize(900, 580)
+            root.geometry('900x620')
+            root.update()
+            assert viewport.scrollbar.winfo_ismapped(), (root.geometry(), viewport.yview())
+            viewport.yview_moveto(1)
+            root.update()
+            for widget in (app.table, app.video_button, app.update_button):
+                y = widget.winfo_rooty() - viewport.winfo_rooty()
+                assert widget.winfo_ismapped() and 0 <= y <= viewport.winfo_height() - widget.winfo_height(), (
+                    widget, y, widget.winfo_height(), viewport.winfo_height())
+            viewport.yview_moveto(0)
+            root.update()
+            assert app.file_segmentation_combo.winfo_rooty() >= viewport.winfo_rooty()
+        finally:
+            root.minsize(*minimum)
     finally:
         app.proc = None
         app.mode.set(original[0])
