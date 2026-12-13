@@ -359,6 +359,8 @@ def main(argv=None):
         return 0
     with setup_lock():
         install(args)
+        from whisper_local.setup.windows_shortcuts import ensure_shortcuts
+        ensure_shortcuts(ROOT, force=not args.ensure)
     if args.launch:
         return subprocess.call([str(ROOT / '.venv/Scripts/python.exe'), '-X', 'utf8', str(ROOT / 'run.py')], cwd=ROOT)
     return 0
