@@ -5,10 +5,12 @@ import ctypes
 import hashlib
 import os
 from pathlib import Path
-import subprocess
+
+from whisper_local.setup.windows_shell_link import shell_link
 
 FOLDER_LINK = 'start（Whisper）.lnk'
 DESKTOP_LINK = 'Whisper文字起こし.lnk'
+DESCRIPTION = 'Whisper文字起こしを起動'
 
 
 def desktop_folder():
@@ -19,69 +21,45 @@ def desktop_folder():
     return Path(folder.value)
 
 
-# Use Windows' own shortcut writer, without installing anything in the base Python.
-# Pass paths as data, never as PowerShell code or command-line fragments.
-_WRITE_LINKS = r"""
-$ErrorActionPreference = 'Stop'
-$root = $env:WHISPER_LINK_ROOT
-$target = Join-Path $root 'start.cmd'
-$icon = (Join-Path $root 'resources\whisper.ico') + ',0'
-$description = 'Whisper文字起こしを起動'
-$shell = New-Object -ComObject WScript.Shell
-
-function Set-WhisperLauncher([string] $path, [bool] $inFolder) {
-    $legacy = $false
-    $exists = Test-Path -LiteralPath $path
-    if ($exists) {
-        $item = Get-Item -LiteralPath $path -Force
-        if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+def _write_link(root, path, *, in_folder):
+    if path is None:
+        return 'failed'
+    target, icon = root / 'start.cmd', root / 'resources/whisper.ico'
+    try:
+        if path.is_symlink() or path.is_junction():
             return 'occupied'
-        }
-    }
-    $link = $shell.CreateShortcut($path)
-    if ($exists) {
-        $same = $link.TargetPath -eq $target -and !$link.Arguments
-        $legacy = $link.TargetPath -eq (Join-Path $root '.venv\Scripts\pythonw.exe') -and
-                  $link.Arguments -eq ('-X utf8 "' + (Join-Path $root 'app.py') + '"')
-        # Only relocate a copied launcher carrying our description and original layout.
-        $managed = $link.Description -eq $description -and !$link.Arguments -and
-                   $link.WorkingDirectory -and
-                   $link.TargetPath -eq ($link.WorkingDirectory.TrimEnd('\') + '\start.cmd')
-        if (!$same -and !$legacy -and !($managed -and ($inFolder -or !(Test-Path -LiteralPath $link.TargetPath)))) {
-            return 'occupied'
-        }
-        if (($same -or $legacy) -and $link.IconLocation -eq $icon -and $link.WorkingDirectory -eq $root) {
-            return 'ok'
-        }
-    }
-    if (!$legacy) {
-        $link.TargetPath = $target
-        $link.Arguments = ''
-        $link.Description = $description
-    }
-    $link.WorkingDirectory = $root
-    $link.IconLocation = $icon
-    $link.Save()
-    return 'ok'
-}
-
-foreach ($name in 'WHISPER_FOLDER_LINK', 'WHISPER_DESKTOP_LINK') {
-    $path = [Environment]::GetEnvironmentVariable($name)
-    if (!$path) { 'missing'; continue }
-    try { Set-WhisperLauncher $path ($name -eq 'WHISPER_FOLDER_LINK') }
-    catch { 'failed' }
-}
-"""
-
-
-def _write_links(root, folder_link, desktop_link):
-    powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
-    env = dict(os.environ, WHISPER_LINK_ROOT=str(root), WHISPER_FOLDER_LINK=str(folder_link),
-               WHISPER_DESKTOP_LINK=str(desktop_link) if desktop_link else '')
-    result = subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-Command', _WRITE_LINKS],
-                            env=env, cwd=root, capture_output=True, timeout=15, check=True,
-                            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-    return result.stdout.decode('ascii', 'replace').splitlines()
+        with shell_link() as link:
+            legacy = False
+            if path.exists():
+                if not path.is_file():
+                    return 'occupied'
+                try:
+                    link.load(path)
+                except OSError:
+                    return 'occupied'
+                old_target = Path(link.target)
+                old_dir = Path(link.directory)
+                app_script = root / 'app.py'
+                same = old_target == target and not link.arguments
+                legacy = (old_target == root / '.venv/Scripts/pythonw.exe'
+                          and link.arguments.casefold() == f'-X utf8 "{app_script}"'.casefold())
+                if not same and not legacy:
+                    # Retarget our own copied launcher. A second working installation
+                    # keeps its desktop entry, as does any unrelated shortcut.
+                    managed = (link.description == DESCRIPTION and not link.arguments
+                               and old_dir.is_absolute() and old_target == old_dir / 'start.cmd')
+                    if not managed or (not in_folder and old_target.exists()):
+                        return 'occupied'
+                icon_path, index = link.icon
+                if (same or legacy) and old_dir == root and Path(icon_path) == icon and index == 0:
+                    return 'ok'
+            if not legacy:
+                link.set_target(target, DESCRIPTION)
+            link.set_location(root, icon)
+            link.save(path)
+        return 'ok'
+    except (OSError, ValueError):
+        return 'failed'
 
 
 def ensure_shortcuts(root, *, force=False):
@@ -103,9 +81,8 @@ def ensure_shortcuts(root, *, force=False):
             raise OSError('起動ファイルまたはアイコンがありません。')
         folder_link = root / FOLDER_LINK
         desktop_link = desktop / DESKTOP_LINK if desktop else None
-        results = _write_links(root, folder_link, desktop_link)
-        if len(results) != 2:
-            raise OSError('ショートカットの作成結果を確認できません。')
+        results = [_write_link(root, folder_link, in_folder=True),
+                   _write_link(root, desktop_link, in_folder=False)]
         for name, status in zip((FOLDER_LINK, DESKTOP_LINK), results):
             if status == 'occupied':
                 print(f'{name} と同名の別のファイルがあるため、上書きしませんでした。', flush=True)
@@ -116,5 +93,5 @@ def ensure_shortcuts(root, *, force=False):
             marker.write_bytes(key)
         if results == ['ok', 'ok']:
             print('マイクのアイコンから起動できます。デスクトップの「Whisper文字起こし」またはフォルダー内の「start（Whisper）」を使ってください。', flush=True)
-    except (OSError, KeyError, subprocess.SubprocessError):
+    except OSError:
         print('ショートカットを作成できませんでした。start.cmd で起動できます。', flush=True)
