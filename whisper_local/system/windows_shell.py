@@ -69,6 +69,14 @@ def app_properties(*, hwnd=None, link=None):
         invoke(store, 2, ())  # IUnknown.Release
 
 
+def app_launcher(root):
+    """Use the same executable and absolute arguments for shortcuts and pinned windows."""
+    python = root / '.venv/Scripts/pythonw.exe'
+    if not python.is_file():
+        python = python.with_name('python.exe')
+    return python, f'-X utf8 "{root / "app.py"}"'
+
+
 def set_window_identity(hwnd, root, *, clear=False):
     """Tell Explorer which icon and launcher belong to a grouped taskbar button."""
     if clear:
@@ -76,12 +84,10 @@ def set_window_identity(hwnd, root, *, clear=False):
             for pid in (MODEL_ID, RELAUNCH_NAME, RELAUNCH_ICON, RELAUNCH_COMMAND):
                 store.set(pid, None)
         return
-    python = root / '.venv/Scripts/pythonw.exe'
-    if not python.is_file():
-        python = python.with_name('python.exe')
+    python, arguments = app_launcher(root)
     # Setting the ID notifies Explorer, so supply the other values first.
     with app_properties(hwnd=hwnd) as store:
-        store.set(RELAUNCH_COMMAND, f'"{python}" -X utf8 "{root / "app.py"}"')
+        store.set(RELAUNCH_COMMAND, f'"{python}" {arguments}')
         store.set(RELAUNCH_ICON, f'{root / ICON_PATH},0')
         store.set(RELAUNCH_NAME, APP_NAME)
         store.set(MODEL_ID, APP_ID)
