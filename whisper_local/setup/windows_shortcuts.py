@@ -62,18 +62,29 @@ def _write_link(root, path, *, in_folder):
         return 'failed'
 
 
-def ensure_shortcuts(root, *, force=False):
-    """Only provision once per PC, user and location. Explicit setup can restore deleted links."""
+def ensure_shortcuts(root, *, force=False, updated_only=False):
+    """Provision once per installation and successful update, or on explicit setup."""
     if os.name != 'nt':
         return
-    root = Path(root).resolve()
+    from app_update import inside, installed_sha, updates_dir
     try:
+        root = Path(root).resolve()
+        # Old helpers also run setup --ensure before validation has finished.
+        # A failed update must not change shortcuts or consume the previous marker.
+        if (updates_dir(root) / 'pending.json').exists():
+            return
+        revision = installed_sha(root)
+        if updated_only and not revision:
+            return
         try:
             desktop = desktop_folder()
         except OSError:
             desktop = None
-        marker = root / '.cache/windows-shortcuts'
+        marker = inside(root, '.cache/windows-shortcuts')
         location = (os.environ.get('COMPUTERNAME'), str(root), str(desktop))
+        # Keep existing setup markers valid until an update actually succeeds.
+        if revision:
+            location += (revision,)
         key = hashlib.sha256(repr(location).encode('utf-8')).digest()
         if not force and marker.is_file() and marker.stat().st_size == len(key) and marker.read_bytes() == key:
             return
@@ -93,5 +104,5 @@ def ensure_shortcuts(root, *, force=False):
             marker.write_bytes(key)
         if results == ['ok', 'ok']:
             print('マイクのアイコンから起動できます。デスクトップの「Whisper文字起こし」またはフォルダー内の「start（Whisper）」を使ってください。', flush=True)
-    except OSError:
+    except (OSError, ValueError):
         print('ショートカットを作成できませんでした。start.cmd で起動できます。', flush=True)

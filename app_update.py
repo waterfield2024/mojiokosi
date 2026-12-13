@@ -214,7 +214,8 @@ def check_latest(root):
             'date': commit['commit']['committer']['date'], 'files': files, 'changes': changes}
 
 
-def current_version(root):
+def installed_sha(root):
+    """Full revision from a completed in-app installation, without consulting Git."""
     state = updates_dir(root) / 'installed.json'
     if state.is_file():
         try:
@@ -225,9 +226,16 @@ def current_version(root):
             old_layout = ('whisper_local/paths.py' not in receipt.get('files', {})
                           and (Path(root) / 'whisper_local/paths.py').is_file())
             if valid_sha(sha) and not old_layout:
-                return sha[:8]
+                return sha
         except (OSError, ValueError, KeyError, TypeError):
             pass
+    return None
+
+
+def current_version(root):
+    sha = installed_sha(root)
+    if sha:
+        return sha[:8]
     if (Path(root) / '.git').exists():
         try:
             result = subprocess.run(['git', '-C', str(root), 'rev-parse', 'HEAD'],

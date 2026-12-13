@@ -47,6 +47,11 @@ def main():
     try:
         with application_session(data_root()):
             app = App(root)
+            if os.name == 'nt' and '--smoke-test' not in sys.argv:
+                # Even previous versions of the updater restart the new app.py
+                # directly, without going through start.cmd.
+                from whisper_local.setup.windows_shortcuts import ensure_shortcuts
+                ensure_shortcuts(ROOT, updated_only=True)
             from whisper_local.live.live_shortcut import LiveShortcut
             app.live_shortcut = LiveShortcut(app)
             if "--smoke-test" in sys.argv:

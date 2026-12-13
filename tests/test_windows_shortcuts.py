@@ -1,12 +1,15 @@
 """Use a private desktop and real Windows shell links, never the tester's desktop."""
 from contextlib import nullcontext
+import io
 import os
 from pathlib import Path
 import shutil
 import tempfile
 import unittest
 from unittest.mock import patch
+import zipfile
 
+import app_update
 from whisper_local.paths import ROOT
 from whisper_local.setup import setup_local, windows_shortcuts as shortcuts
 from whisper_local.setup.windows_shell_link import shell_link
@@ -71,6 +74,60 @@ class WindowsShortcuts(unittest.TestCase):
         shortcuts.ensure_shortcuts(other)
         self.check_link(other / shortcuts.FOLDER_LINK, other)
         self.check_link(other_desktop / shortcuts.DESKTOP_LINK, other)
+        self.check_link(self.desktop_link, self.root)
+
+    def apply_release(self, revision, *, fail=False):
+        # Use the real update journal, receipt and rollback with a local release ZIP.
+        archive = io.BytesIO()
+        files = {}
+        with zipfile.ZipFile(archive, 'w') as bundle:
+            for name in app_update.REQUIRED:
+                data = (ROOT / name).read_bytes()
+                bundle.writestr('release/' + name, data)
+                files[name] = app_update.blob_hash(data)
+        with patch.object(app_update, 'get_url', return_value=archive.getvalue()):
+            job = app_update.prepare_update(self.root, {'sha': revision, 'files': files})
+
+        def validate():
+            setup_local.main(['--ensure'])
+            if fail:
+                raise RuntimeError('validation failed')
+
+        with app_update.installation_lock(self.root):
+            app_update.apply_update(self.root, job, validate=validate)
+
+    def test_update_restores_missing_links_once_even_with_a_previous_setup_marker(self):
+        setup_local.main(['--ensure'])
+        self.desktop_link.unlink()
+        self.folder_link.unlink()
+        shortcuts.ensure_shortcuts(self.root, updated_only=True)
+        self.assertFalse(self.desktop_link.exists() or self.folder_link.exists())
+        self.apply_release('a' * 40)
+        self.assertFalse(self.desktop_link.exists() or self.folder_link.exists())
+        shortcuts.ensure_shortcuts(self.root, updated_only=True)
+        self.check_link(self.folder_link, self.root)
+        self.check_link(self.desktop_link, self.root)
+
+        self.desktop_link.unlink()
+        with patch.object(shortcuts, '_write_link') as write:
+            setup_local.main(['--ensure'])
+            shortcuts.ensure_shortcuts(self.root, updated_only=True)
+            write.assert_not_called()
+        before = self.folder_link.stat().st_mtime_ns
+        self.apply_release('a' * 8 + 'b' * 32)
+        shortcuts.ensure_shortcuts(self.root, updated_only=True)
+        self.check_link(self.desktop_link, self.root)
+        self.assertEqual(self.folder_link.stat().st_mtime_ns, before)
+
+    def test_failed_update_does_not_create_links_or_consume_the_next_update(self):
+        with self.assertRaisesRegex(OSError, 'validation failed'):
+            self.apply_release('b' * 40, fail=True)
+        shortcuts.ensure_shortcuts(self.root, updated_only=True)
+        self.assertFalse(self.folder_link.exists() or self.desktop_link.exists())
+        self.assertFalse((self.root / '.cache/windows-shortcuts').exists())
+        self.apply_release('b' * 40)
+        shortcuts.ensure_shortcuts(self.root, updated_only=True)
+        self.check_link(self.folder_link, self.root)
         self.check_link(self.desktop_link, self.root)
 
     def test_unrelated_links_are_preserved(self):
