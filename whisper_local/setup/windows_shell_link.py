@@ -3,6 +3,8 @@ from contextlib import contextmanager
 import ctypes as c
 from uuid import UUID
 
+from whisper_local.system.windows_shell import MODEL_ID, app_properties, invoke as _invoke
+
 
 # Windows SDK ShObjIdl_core.h (IShellLinkW) and ObjIdl.h (IPersistFile).
 # Using the wide interface keeps Japanese paths intact on non-Japanese Windows.
@@ -14,25 +16,27 @@ _TEXT = c.c_wchar_p
 _INT = c.c_int
 
 
-def _invoke(interface, slot, types, *args):
-    """Invoke an SDK method by its COM vtable slot, including the implicit this pointer."""
-    table = c.cast(interface, c.POINTER(c.POINTER(_PTR))).contents
-    method = c.WINFUNCTYPE(c.c_long, _PTR, *types)(table[slot])
-    result = method(interface, *args)
-    if result < 0:
-        raise c.WinError(result)
-
-
 class ShellLink:
     def __init__(self, link, file):
         self.link = link
         self.file = file
 
-    def load(self, path):
-        _invoke(self.file, 5, (_TEXT, _INT), str(path), 0)  # IPersistFile.Load, STGM_READ
+    def load(self, path, *, writable=False):
+        # IPropertyStore.SetValue requires STGM_READWRITE on existing links.
+        _invoke(self.file, 5, (_TEXT, _INT), str(path), 2 if writable else 0)
 
     def save(self, path):
         _invoke(self.file, 6, (_TEXT, _INT), str(path), 1)  # IPersistFile.Save
+
+    @property
+    def app_id(self):
+        with app_properties(link=self.link) as props:
+            return props.get(MODEL_ID)
+
+    @app_id.setter
+    def app_id(self, value):
+        with app_properties(link=self.link) as props:
+            props.set(MODEL_ID, value)
 
     def _text(self, slot, extra_types=(), *args):
         buf = c.create_unicode_buffer(32768)

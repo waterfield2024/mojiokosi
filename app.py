@@ -34,8 +34,9 @@ from whisper_local.ui.main_window import App
 
 def main():
     if os.name == "nt":
+        from whisper_local.system.windows_shell import APP_ID
         try:
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("WhisperDesktop.Local")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except Exception:
             pass

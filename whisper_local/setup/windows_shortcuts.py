@@ -7,9 +7,10 @@ import os
 from pathlib import Path
 
 from whisper_local.setup.windows_shell_link import shell_link
+from whisper_local.system.windows_shell import APP_ID, APP_NAME, ICON_PATH
 
 FOLDER_LINK = 'start（Whisper）.lnk'
-DESKTOP_LINK = 'Whisper文字起こし.lnk'
+DESKTOP_LINK = APP_NAME + '.lnk'
 DESCRIPTION = 'Whisper文字起こしを起動'
 
 
@@ -24,7 +25,7 @@ def desktop_folder():
 def _write_link(root, path, *, in_folder):
     if path is None:
         return 'failed'
-    target, icon = root / 'start.cmd', root / 'resources/whisper.ico'
+    target, icon = root / 'start.cmd', root / ICON_PATH
     try:
         if path.is_symlink() or path.is_junction():
             return 'occupied'
@@ -34,7 +35,7 @@ def _write_link(root, path, *, in_folder):
                 if not path.is_file():
                     return 'occupied'
                 try:
-                    link.load(path)
+                    link.load(path, writable=True)
                 except OSError:
                     return 'occupied'
                 old_target = Path(link.target)
@@ -51,11 +52,13 @@ def _write_link(root, path, *, in_folder):
                     if not managed or (not in_folder and old_target.exists()):
                         return 'occupied'
                 icon_path, index = link.icon
-                if (same or legacy) and old_dir == root and Path(icon_path) == icon and index == 0:
+                if ((same or legacy) and old_dir == root and Path(icon_path) == icon
+                        and index == 0 and link.app_id == APP_ID):
                     return 'ok'
             if not legacy:
                 link.set_target(target, DESCRIPTION)
             link.set_location(root, icon)
+            link.app_id = APP_ID
             link.save(path)
         return 'ok'
     except (OSError, ValueError):
@@ -88,7 +91,7 @@ def ensure_shortcuts(root, *, force=False, updated_only=False):
         key = hashlib.sha256(repr(location).encode('utf-8')).digest()
         if not force and marker.is_file() and marker.stat().st_size == len(key) and marker.read_bytes() == key:
             return
-        if not (root / 'start.cmd').is_file() or not (root / 'resources/whisper.ico').is_file():
+        if not (root / 'start.cmd').is_file() or not (root / ICON_PATH).is_file():
             raise OSError('起動ファイルまたはアイコンがありません。')
         folder_link = root / FOLDER_LINK
         desktop_link = desktop / DESKTOP_LINK if desktop else None

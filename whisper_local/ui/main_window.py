@@ -64,8 +64,6 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
     def build(self):
         r = self.root
         r.title("Whisper — リアルタイム字幕対応版")
-        if os.name == "nt" and (ROOT / "resources/whisper.ico").is_file():
-            r.iconbitmap(str(ROOT / "resources/whisper.ico"))
         width = min(1180, r.winfo_screenwidth() - 80)
         height = min(920, r.winfo_screenheight() - 100)
         r.geometry(f"{width}x{height}")

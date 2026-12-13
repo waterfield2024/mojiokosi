@@ -67,6 +67,36 @@ def handle(window):
     return native("GetParent", w.HWND, w.HWND)(window.winfo_id()) or window.winfo_id()
 
 
+def set_taskbar_icon(window):
+    """Give independent Windows taskbar buttons the same identity as the launcher."""
+    if os.name != 'nt':
+        return
+    from whisper_local.paths import ROOT
+    from whisper_local.system.windows_shell import ICON_PATH, set_window_identity
+
+    icon = ROOT / ICON_PATH
+    if not icon.is_file() or window.transient() or window.overrideredirect():
+        return
+    try:
+        # Set the initial Tk window class icon before any native window is mapped.
+        if isinstance(window, tk.Tk):
+            window.iconbitmap(default=str(icon))
+        window.iconbitmap(str(icon))
+        hwnd = handle(window)
+
+        def clear(event):
+            if event.widget is window:
+                try:
+                    set_window_identity(hwnd, ROOT, clear=True)
+                except OSError:
+                    pass  # Tk may have already destroyed the native wrapper.
+
+        window.bind('<Destroy>', clear, add='+')
+        set_window_identity(hwnd, ROOT)
+    except (OSError, tk.TclError):
+        pass  # A missing Shell service or damaged icon must not prevent startup.
+
+
 def monitor_info(hwnd):
     monitor = native("MonitorFromWindow", w.HMONITOR, w.HWND, w.DWORD)(hwnd, 2)
     info = MonitorInfo();info.size = ctypes.sizeof(info)
@@ -156,6 +186,7 @@ class WindowSettings:
     """Capture changes in memory immediately; debounce disk writes and flush on close."""
     def __init__(self, root, on_error=None):
         self.root = root;self.on_error = on_error
+        set_taskbar_icon(root)
         self.windows = {};self.timer = None;self.closed = False;self.restoring = False
         self.dirty = False
         try:self.data = load_settings()
@@ -168,6 +199,8 @@ class WindowSettings:
         if self.on_error:self.on_error(message)
 
     def attach(self, window, key):
+        if window is not self.root:
+            set_taskbar_icon(window)
         self.restoring = True
         try:
             window.update_idletasks()

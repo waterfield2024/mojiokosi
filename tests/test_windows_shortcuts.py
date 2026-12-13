@@ -13,6 +13,7 @@ import app_update
 from whisper_local.paths import ROOT
 from whisper_local.setup import setup_local, windows_shortcuts as shortcuts
 from whisper_local.setup.windows_shell_link import shell_link
+from whisper_local.system.windows_shell import APP_ID
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows shortcuts')
@@ -46,6 +47,7 @@ class WindowsShortcuts(unittest.TestCase):
             self.assertEqual(Path(icon), root / 'resources/whisper.ico')
             self.assertEqual(index, 0)
             self.assertEqual(link.description, shortcuts.DESCRIPTION)
+            self.assertEqual(link.app_id, APP_ID)
 
     def test_auto_setup_writes_both_before_launch_and_respects_deletion(self):
         def launch(*args, **kwargs):
@@ -141,6 +143,14 @@ class WindowsShortcuts(unittest.TestCase):
         self.assertEqual(before, [p.read_bytes() for p in (self.folder_link, self.desktop_link)])
         self.assertEqual(notice.call_count, 2)
 
+    def test_matching_microphone_shortcut_gains_the_running_apps_identity(self):
+        with shell_link() as link:
+            link.set_target(self.root / 'start.cmd', shortcuts.DESCRIPTION)
+            link.set_location(self.root, self.root / 'resources/whisper.ico')
+            link.save(self.desktop_link)
+        shortcuts.ensure_shortcuts(self.root)
+        self.check_link(self.desktop_link, self.root)
+
     def test_legacy_pythonw_link_keeps_launch_arguments_and_gets_new_icon(self):
         pythonw = self.root / '.venv/Scripts/pythonw.exe'
         args = f'-X utf8 "{self.root / "app.py"}"'
@@ -154,6 +164,7 @@ class WindowsShortcuts(unittest.TestCase):
             self.assertEqual(Path(link.target), pythonw)
             self.assertEqual(link.arguments, args)
             self.assertEqual(Path(link.icon[0]), self.root / 'resources/whisper.ico')
+            self.assertEqual(link.app_id, APP_ID)
 
     def test_unavailable_desktop_does_not_block_folder_link_or_setup(self):
         self.find_desktop.side_effect = OSError('desktop unavailable')
