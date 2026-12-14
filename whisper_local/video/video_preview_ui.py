@@ -62,9 +62,8 @@ class VideoPreviewDialog(tk.Toplevel):
         outer.columnconfigure(0, weight=1); outer.rowconfigure(2, weight=1)
         self.source_hint = ttk.Label(outer, text=("録音のみのため背景は黒です。　" if audio_only else "") +
             "一覧や字幕バーで発言を選択。映像の字幕はダブルクリックで編集、ドラッグで位置を調整できます。", wraplength=980)
-        if standalone:
-            self.source_hint.configure(text="動画だけを開きました。再生位置を選んで「字幕を追加」で文章を入力できます。")
-        self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
+        if not standalone:
+            self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
         self.source_hint.bind("<Configure>",lambda e:self.source_hint.configure(wraplength=max(300,e.width)))
         self.style_panel = ttk.Frame(outer);self.style_panel.grid(row=5,column=0,sticky="ew",pady=6)
         controls = ttk.Frame(self.style_panel); controls.pack(fill="x",pady=(0,6))
@@ -123,7 +122,14 @@ class VideoPreviewDialog(tk.Toplevel):
         self.notice_label=ttk.Label(notice,textvariable=self.caption_notice,wraplength=760)
         self.notice_label.pack(side="left",fill="x",expand=True)
         self.notice_label.bind("<Configure>",lambda e:self.notice_label.configure(wraplength=max(300,e.width)))
-        status_row=ttk.Frame(outer);status_row.grid(row=8,column=0,sticky="ew",pady=5)
+        status_row = ttk.Frame(outer)
+        status_row.grid(row=1 if standalone else 8, column=0, sticky="ew", pady=(0, 6) if standalone else 5)
+        self.import_button = None
+        if standalone:
+            from whisper_local.subtitles.caption_import_ui import import_captions
+            self.import_button = ttk.Button(status_row, text="文字起こしを読み込む…", style="Soft.TButton",
+                                            command=lambda: import_captions(self), state="disabled")
+            self.import_button.pack(side="left", padx=(0, 12))
         self.preparing=ttk.Progressbar(status_row,mode="indeterminate",length=110)
         self.preparing.pack(side="right",padx=(10,0));self.preparing.start(12)
         self.retry_button=ttk.Button(status_row,text="もう一度読み込む",command=self.start_prepare)
@@ -146,7 +152,8 @@ class VideoPreviewDialog(tk.Toplevel):
             self.canvas.configure(cursor="")
         else:
             self.show_panel("edit")
-            outer.bind("<Configure>", self.fit_preview)
+            if not standalone:
+                outer.bind("<Configure>", self.fit_preview)
         self.sync_side();self.size_text.set(f"{round(self.size.get())}%")
         self.protocol("WM_DELETE_WINDOW",self.request_close)
         app.window_settings.attach(self,"video_preview")
@@ -216,6 +223,9 @@ class VideoPreviewDialog(tk.Toplevel):
             button.configure(state=state)
         if self.standalone and not self.result["segments"]:
             self.edits_button.configure(state="disabled")
+        if self.import_button is not None:
+            available = self.frame is not None and not self.media_failed and not self.busy and not self.seek_id
+            self.import_button.configure(state="normal" if available else "disabled")
         self.timeline.update_actions()
 
     def finish_preparing(self):
@@ -332,7 +342,11 @@ class VideoPreviewDialog(tk.Toplevel):
                         if self.seek_id:self.after_cancel(self.seek_id);self.seek_id=None
                         with Image.open(event["frame"]) as image:self.frame=image.convert("RGB")
                         self.shown_time=event["seconds"];self.finish_preparing()
-                        self.status.set("再生できます。" if self.playback_path else "目盛りをクリックして移動　／　ホイールで拡大・縮小　／　ドラッグ中はEscで取り消し")
+                        if self.standalone:
+                            self.status.set("保存した記録やファイルから字幕を読み込めます。" if not self.result["segments"]
+                                            else f"字幕 {len(self.result['segments'])}件　一覧や字幕バーから編集できます。")
+                        else:
+                            self.status.set("再生できます。" if self.playback_path else "目盛りをクリックして移動　／　ホイールで拡大・縮小　／　ドラッグ中はEscで取り消し")
                         self.draw();self.enable_save(self.layout)
                         self.play_button.configure(text="▶ 再生",state="normal");self.update_timebar(self.shown_time)
                         if self.resume_after_seek:
@@ -463,10 +477,10 @@ class VideoPreviewDialog(tk.Toplevel):
         if self.play_state!="stopped":self.stop_playback()
         self.target_time=max(0.,min(self.maximum,float(value)))
         self.update_timebar(self.target_time)
-        self.enable_save(False)
         self.play_button.configure(state="disabled")
         if self.seek_id:self.after_cancel(self.seek_id)
         self.seek_id=self.after(140,self.request_frame)
+        self.enable_save(False)
 
     def seek_to(self, value):
         self.seek_value.set(max(0.,min(self.maximum,value)))

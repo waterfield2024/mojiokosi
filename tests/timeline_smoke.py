@@ -228,10 +228,32 @@ def check_timeline(app, folder, errors):
         assert not dialog.result['segments'] and dialog.edits_button.instate(['disabled'])
         line.redo_button.invoke()
         ready()
+        # Load the saved transcription without changing the source. Rejecting
+        # replacement must leave the current caption and undo history intact.
+        original_bytes = previous.read_bytes()
+        assert dialog.import_button.winfo_ismapped()
+        with patch('whisper_local.subtitles.caption_import_ui.choose_captions', return_value=previous), \
+                patch('tkinter.messagebox.askyesno', side_effect=[False, True]):
+            dialog.import_button.invoke()
+            assert len(dialog.timing.history) == 1 and dialog.layout.cues[0]['lines'] == ['手入力の字幕です。']
+            dialog.import_button.invoke()
+            ready()
+        assert dialog.source == source.resolve() and dialog.bounds
+        assert len(line.track.clips) == 2 and line.track.clips[0].start == 120
+        assert dialog.layout.cues[0]['lines'] == ['佐藤さん', '本日の会議を始めます。']
+        line.undo_button.invoke()
+        ready()
+        assert dialog.layout.cues[0]['lines'] == ['手入力の字幕です。']
+        line.redo_button.invoke()
+        ready()
+        assert len(dialog.result['segments']) == 2
+        line.undo_button.invoke()
+        ready()
         dialog.edits_button.invoke()
         launch.assert_not_called()
         assert not errors and app.video_preview is None, errors
         assert app.result_path != previous and previous.exists()
+        assert previous.read_bytes() == original_bytes
         assert len(app.segments) == 1 and app.segments[0]['text'] == '手入力の字幕です。'
         assert app.table.get_children() == ('0',)
     print('Standalone video import, add/delete, undo/redo and independent save OK')

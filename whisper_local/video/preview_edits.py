@@ -63,7 +63,11 @@ def save_preview_edits(app, preview, layout):
     # Keep the app and the learning stores untouched if the result cannot be saved.
     path = preview.folder / "edited.json"
     if standalone:
-        app.persist_edits()
+        # The main window may be showing the very record used for the import.
+        # Preserve actual pending edits, but do not rewrite an untouched source.
+        app.commit()
+        if app.pending_text_edits:
+            app.persist_edits()
     write_json(path, data)
     if standalone or original_ids != edited_ids:
         if app.history_window:

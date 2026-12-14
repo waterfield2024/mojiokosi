@@ -41,6 +41,7 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         self.video_path = None
         self.video_preview = None
         self.segments = []
+        self.pending_text_edits = False
         self.speakers = {}
         self.selected = None
         self.result_path = None
@@ -317,6 +318,7 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         changed = old != text
         if changed:
             row.update(text=text, words=[], text_manual=True)
+            self.pending_text_edits = True
         if not self.proc and (changed or row.get("manual_memory_pending")):
             from whisper_local.corrections.manual_corrections import learn_edit
             try:
@@ -362,6 +364,7 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         """Show already loaded rows, without writing the previous table back to disk."""
         self.selected = None
         self.segments = clean = data["segments"]
+        self.pending_text_edits = False
         self.replacement_undo = []
         self.speakers = normalize_names(clean, data.get("speakers"))
         self.result_data = data
@@ -451,6 +454,7 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
             edited = self.result_path.parent / "edited.json"
             from whisper_local.corrections.context_ai import write_json
             write_json(edited, self.result_data)
+            self.pending_text_edits = False
         self.refresh_history()
 
     def copy(self):
