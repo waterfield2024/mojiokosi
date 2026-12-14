@@ -149,6 +149,10 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         self.browse_button.pack(side="left", padx=(8, 0))
         self.open_video_button = ttk.Button(row, text="動画だけ開く", style="Soft.TButton", command=self.open_video)
         self.open_video_button.pack(side="left", padx=(8, 0))
+        from whisper_local.video.download_ui import open_download
+        self.download_button = ttk.Button(row, text="動画をダウンロード…", style="Soft.TButton",
+                                          command=lambda: open_download(self))
+        self.download_button.pack(side="left", padx=(8, 0))
         settings = ttk.Frame(source_box)
         settings.pack(fill="x", pady=(9, 8))
         for column, label in enumerate(("言語", "認識モデル", "話者数", "話題・専門用語（任意）")):
@@ -393,6 +397,7 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
 
     def update_video_controls(self):
         self.open_video_button.configure(state="disabled" if self.proc else "normal")
+        self.download_button.configure(state="disabled" if self.proc else "normal")
         can_preview = self.segments or (self.result_data or {}).get("video_source")
         self.video_button.configure(state="normal" if can_preview and not self.proc else "disabled")
         self.play_button.configure(state="normal" if self.video_path and self.video_path.is_file() else "disabled")
@@ -495,6 +500,13 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         messagebox.showinfo('使い方', instructions)
 
     def close(self):
+        download = getattr(self, "download_dialog", None)
+        if download:
+            if download.job:
+                download.lift()
+                messagebox.showinfo("ダウンロード中", "停止するか、保存が終わるまでお待ちください。", parent=download)
+                return
+            download.close()
         updater = getattr(self, 'update_dialog', None)
         if updater:
             if updater.busy:

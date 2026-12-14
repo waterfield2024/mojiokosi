@@ -111,7 +111,7 @@ def save_result(result, folder):
     write_json(folder / "result.json", result)
 
 
-def get_youtube_media(url, job, video=False):
+def get_youtube_media(url, job, video=False, *, save_quality=None):
     import yt_dlp
     last_event = [0.0]
     label = "動画" if video else "音声"
@@ -123,12 +123,21 @@ def get_youtube_media(url, job, video=False):
             text = f"YouTubeの{label}を取得中… {downloaded / 1048576:.1f} MB"
             if total:
                 text += f" / {total / 1048576:.1f} MB"
-            emit("status", text=text)
+            if save_quality is not None and total:
+                emit("status", text=text, percent=min(100, downloaded * 100 / total))
+            else:
+                emit("status", text=text)
             last_event[0] = time.monotonic()
 
     def reject_live(info, *, incomplete):
         if info.get("is_live"):
             return "配信中の動画は処理できません。配信終了後の動画を指定してください。"
+        if save_quality is not None:
+            if (info.get("live_status") in {"is_live", "is_upcoming", "post_live"}
+                    or info.get("availability") not in {None, "public", "unlisted"}
+                    or (info.get("age_limit") or 0) >= 18
+                    or info.get("has_drm")):
+                return "配信中・公開前・視聴制限や保護のある動画には対応していません。"
         return None
 
     opts = {
@@ -145,10 +154,26 @@ def get_youtube_media(url, job, video=False):
             "merge_output_format": "mkv",
             "ffmpeg_location": str(tool_path('ffmpeg')),
         })
+    if save_quality is not None:
+        # Keep the existing transcription/preview selection unchanged. For a
+        # standalone save, prefer the requested short side (also for Shorts).
+        opts.update(cachedir=False, allow_unplayable_formats=False, retries=2,
+                    outtmpl=str(job).replace("%", "%%") + os.sep + "source.%(ext)s")
+        if video:
+            size = f"res:{save_quality}" if save_quality else "res"
+            opts.update(format="bv+ba/b/bv", format_sort=[size, "fps", "vcodec:h264", "acodec:m4a"])
+        else:
+            opts.update(format="ba/b")
     emit("status", text="YouTubeの動画情報を取得中…")
     try:
         with yt_dlp.YoutubeDL(opts) as downloader:
             info = downloader.extract_info(youtube_url(url), download=True)
+            if save_quality is not None:
+                reason = reject_live(info or {}, incomplete=False)
+                if reason:
+                    raise ValueError(reason)
+                if not info or info.get("_type", "video") != "video":
+                    raise ValueError("ダウンロード可能な動画を1本選んでください。")
             if not info or info.get("is_live"):
                 raise ValueError("配信中の動画は、配信終了後に読み込んでください。")
             downloads = info.get("requested_downloads") or []
@@ -159,6 +184,9 @@ def get_youtube_media(url, job, video=False):
                 raise RuntimeError(f"取得した{label}ファイルが見つかりません。")
             return candidate, info.get("title", "YouTube動画")
     except yt_dlp.utils.DownloadError as exc:
+        if save_quality is not None:
+            raise RuntimeError("YouTubeから取得できませんでした。URLと公開状態、ネット接続を確認してください。"
+                               "ログインや視聴制限の解除が必要な動画には対応していません。") from exc
         raise RuntimeError(
             f"YouTubeから{label}を取得できませんでした。\n"
             "URL・ネット接続・動画の公開状態を確認してください。"
