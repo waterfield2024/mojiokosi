@@ -225,7 +225,8 @@ class CaptionTimeline(RangeWaveform):
                 self.show_error()
                 return
             # A pending text or time edit may have rebuilt or removed the bar.
-            if self.track.clips.get(clip.index) != clip:
+            clip = self.track.clips.get(clip.index)
+            if clip is None:
                 return
             if self.editor.index != clip.index:
                 self.editor.load(clip.index)
@@ -266,6 +267,8 @@ class CaptionTimeline(RangeWaveform):
         drag, self.drag = self.drag, None
         self.ungrab()
         if drag['mode'] == 'seek' or not drag['moved']:
+            if drag['mode'] != 'seek' and self.dialog.panel != 'edit':
+                self.dialog.show_panel('edit')
             self.seek(self.time_at(event.x))
             return
         clip = drag['preview']

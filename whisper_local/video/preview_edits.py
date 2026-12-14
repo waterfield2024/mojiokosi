@@ -3,7 +3,7 @@ from copy import deepcopy
 from whisper_local.corrections.context_ai import write_json
 from whisper_local.corrections.manual_corrections import prepare_edit, learn_edit
 from whisper_local.speakers.speakers import normalize_names
-from whisper_local.video.preview_speakers import TARGET, validated_links
+from whisper_local.video.preview_speakers import TARGET, memory_links, validated_links
 
 
 def save_preview_edits(app, preview, layout):
@@ -11,6 +11,7 @@ def save_preview_edits(app, preview, layout):
     if [s.get("segment_id") for s in edited_rows] != [s.get("segment_id") for s in app.segments]:
         raise ValueError("字幕の一覧が変わりました。プレビューを開き直してください。")
     links = validated_links(preview.result,app.speaker_memory)
+    original_links = memory_links(app.result_data)
     data = deepcopy(app.result_data)
     rows = deepcopy(app.segments)
     changed_text, assignments = [], []
@@ -20,7 +21,7 @@ def save_preview_edits(app, preview, layout):
         text = str(edited["text"])
         if row["text"] != text:
             prepare_edit(row, row["text"], text, history=data.get("context_review", []))
-            row.update(text=text,words=[]);changed_text.append(index)
+            row.update(text=text,words=[],text_manual=True);changed_text.append(index)
             if data.get("mode")=="realtime" or row["segment_id"] in data.get("live_text_edits",{}):
                 data.setdefault("live_text_edits",{})[row["segment_id"]] = {"text":text,"words":[]}
         speaker = edited.get("speaker","")
@@ -55,13 +56,18 @@ def save_preview_edits(app, preview, layout):
         app.manual_memory_status.set(f"プレビューの手動修正を{count}か所覚えました。" if not errors else
                                     "文章は保存済みです。手動修正の記憶は再試行が必要です："+errors[0])
         app.memory_status.set(app.manual_memory_status.get())
-    assigned={rows[index].get("speaker") for index,_ in assignments}
+    # Rename linked profiles first. Learning an assignment reads the profile's
+    # current name back into the subtitles. New speakers are enrolled only once.
+    assigned = {rows[index].get("speaker") for index, _ in assignments}
+    for key, name in changed_names:
+        if key in assigned and key not in original_links:
+            continue
+        try:
+            app.remember_named_speaker(key, name)
+        except Exception as exc:
+            app.memory_status.set(f"話者名は保存済みです。声の記憶を更新できませんでした：{exc}")
     for index,previous in assignments:
         try:app.learn_corrected_speaker(rows[index],previous)
         except Exception as exc:app.memory_status.set(f"話者は保存済みです。声の記憶を更新できませんでした：{exc}")
-    for key,name in changed_names:
-        if key in assigned:continue
-        try:app.remember_named_speaker(key,name)
-        except Exception as exc:app.memory_status.set(f"話者名は保存済みです。声の記憶を更新できませんでした：{exc}")
     app.persist_edits()
     if app.context_window and app.context_window.winfo_exists():app.context_window.refresh()

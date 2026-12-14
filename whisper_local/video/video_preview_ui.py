@@ -51,12 +51,12 @@ class VideoPreviewDialog(tk.Toplevel):
         self.status = tk.StringVar(value="録音した音声と黒背景を準備中…" if audio_only else "元動画を準備中… YouTubeは必要に応じて取得します。")
         self.title("音声と字幕のプレビュー・MP4保存（黒背景）" if audio_only else "字幕のプレビュー・MP4保存")
         self.transient(app.root)
-        self.geometry(f"{min(1080,self.winfo_screenwidth()-80)}x{min(820,self.winfo_screenheight()-100)}")
+        self.geometry(f"{min(1180,self.winfo_screenwidth()-80)}x{min(840,self.winfo_screenheight()-100)}")
         self.minsize(820, 620)
         outer = ttk.Frame(self, padding=12); outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1); outer.rowconfigure(2, weight=1)
         self.source_hint = ttk.Label(outer, text=("録音のみのため背景は黒です。　" if audio_only else "") +
-            "字幕バーの左端で開始、右端で終了を調整。中央をドラッグすると字幕全体が移動します。", wraplength=980)
+            "一覧や字幕バーで発言を選択。映像の字幕はダブルクリックで編集、ドラッグで位置を調整できます。", wraplength=980)
         self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
         self.source_hint.bind("<Configure>",lambda e:self.source_hint.configure(wraplength=max(300,e.width)))
         self.style_panel = ttk.Frame(outer);self.style_panel.grid(row=5,column=0,sticky="ew",pady=6)
@@ -68,40 +68,48 @@ class VideoPreviewDialog(tk.Toplevel):
         self.side_combo = ttk.Combobox(controls,textvariable=self.side,width=6,state="readonly")
         self.side_combo.pack(side="left",padx=6); self.side_combo.bind("<<ComboboxSelected>>",self.change_side)
         ttk.Button(controls,text="位置・サイズをリセット",command=self.reset).pack(side="right")
-        self.canvas = tk.Canvas(outer,background="#10141d",highlightthickness=0,cursor="fleur")
-        self.canvas.grid(row=2,column=0,sticky="nsew")
+        preview = ttk.Frame(outer)
+        preview.grid(row=2, column=0, sticky="nsew")
+        preview.columnconfigure(0, weight=1)
+        preview.rowconfigure(0, weight=1)
+        self.canvas = tk.Canvas(preview,background="#10141d",highlightthickness=0,cursor="fleur",width=1,height=1)
+        self.canvas.grid(row=0,column=0,sticky="nsew")
         self.canvas.bind("<Configure>",lambda e:self.draw())
         self.canvas.bind("<ButtonPress-1>",self.drag_start); self.canvas.bind("<B1-Motion>",self.drag)
         self.canvas.bind("<ButtonRelease-1>",lambda e:setattr(self,"drag_origin",None))
+        self.canvas.bind("<Double-Button-1>", self.edit_displayed)
         size_row = ttk.Frame(self.style_panel);size_row.pack(fill="x",pady=(4,0))
         ttk.Label(size_row,text="文字サイズ").pack(side="left")
         self.size_scale = ttk.Scale(size_row,from_=50,to=200,variable=self.size,command=self.change_size,style="Preview.Horizontal.TScale")
         self.size_scale.pack(side="left",fill="x",expand=True,padx=12)
         ttk.Label(size_row,textvariable=self.size_text,width=7).pack(side="right")
         seek_row = ttk.Frame(outer);seek_row.grid(row=3,column=0,sticky="ew",pady=(8,6))
-        self.play_button=ttk.Button(seek_row,text="準備中…",width=12,style="Accent.TButton",command=self.toggle_play,state="disabled")
+        self.play_button=ttk.Button(seek_row,text="準備中…",width=8,style="Accent.TButton",command=self.toggle_play,state="disabled")
         self.play_button.pack(side="left",padx=(0,8))
-        self.restart_button = ttk.Button(seek_row,text="最初から",command=self.restart_playback,state="disabled")
+        self.restart_button = ttk.Button(seek_row,text="最初から",width=0,command=self.restart_playback,state="disabled")
         self.restart_button.pack(side="left")
-        self.previous_button = ttk.Button(seek_row,text="前の字幕",command=lambda:self.step(-1))
-        self.next_button = ttk.Button(seek_row,text="次の字幕",command=lambda:self.step(1))
+        self.previous_button = ttk.Button(seek_row,text="前の字幕",width=0,command=lambda:self.step(-1))
+        self.next_button = ttk.Button(seek_row,text="次の字幕",width=0,command=lambda:self.step(1))
         if not playback_path:
             self.previous_button.pack(side="left",padx=6)
             self.next_button.pack(side="left")
         self.seek_scale = ttk.Scale(seek_row,from_=0,to=1,variable=self.seek_value,command=self.seek_changed,state="disabled",style="Preview.Horizontal.TScale")
         self.seek_scale.pack(side="left",fill="x",expand=True,padx=8)
-        ttk.Label(seek_row,textvariable=self.time_text,width=25).pack(side="right")
+        ttk.Label(seek_row,textvariable=self.time_text).pack(side="right")
         actions=ttk.Frame(outer);actions.grid(row=9,column=0,sticky="ew")
         toolbar=ttk.Frame(actions);toolbar.pack(side="left")
-        self.edit_button=ttk.Button(toolbar,text="字幕を編集…",command=lambda:self.show_panel("edit"),state="disabled")
+        self.edit_button=ttk.Button(toolbar,text="話者・文章を編集",command=lambda:self.show_panel("edit"),state="disabled")
         self.edit_button.pack(side="left")
         self.style_button=ttk.Button(toolbar,text="位置・文字サイズ…",command=lambda:self.show_panel("style"),state="disabled")
         self.style_button.pack(side="left",padx=8)
-        self.timing = CaptionTimingEditor(outer,self);self.timing.grid(row=6,column=0,sticky="ew")
+        self.timing = CaptionTimingEditor(preview,self)
+        self.timing.grid(row=0,column=1,sticky="nsew")
+        self.time_controls = self.timing.time_controls(outer)
+        self.time_controls.grid(row=6,column=0,sticky="ew",pady=(6,0))
         self.timeline = CaptionTimeline(outer, self)
         self.timeline.grid(row=4,column=0,sticky="ew")
         self.timeline.grid_remove()
-        self.timing.grid_remove();self.style_panel.grid_remove()
+        self.style_panel.grid_remove()
         notice=self.notice_row=ttk.Frame(outer);notice.grid(row=7,column=0,sticky="ew")
         self.problem_button=ttk.Button(notice,text="問題の字幕を直す",command=self.edit_problem)
         self.problem_button.pack(side="right",padx=(8,0));self.problem_button.pack_forget()
@@ -119,29 +127,64 @@ class VideoPreviewDialog(tk.Toplevel):
         self.save_button.pack(side="right")
         self.edits_button=ttk.Button(actions, text="編集だけ保存", command=lambda:self.save(edits_only=True), state="disabled")
         if not playback_path:self.edits_button.pack(side="right",padx=(8,0))
-        ttk.Button(actions,text="閉じる",command=self.destroy).pack(side="right",padx=8)
+        ttk.Button(actions,text="閉じる",width=0,command=self.request_close).pack(side="right",padx=8)
         if playback_path:
             self.title("MP4の再生")
+            self.timing.grid_remove()
+            self.time_controls.grid_remove()
             self.source_hint.grid_remove()
             toolbar.pack_forget()
             self.notice_row.grid_remove()
             self.save_button.pack_forget()
             self.canvas.configure(cursor="")
+        else:
+            self.show_panel("edit")
+            outer.bind("<Configure>", self.fit_preview)
         self.sync_side();self.size_text.set(f"{round(self.size.get())}%")
-        self.protocol("WM_DELETE_WINDOW",self.destroy)
+        self.protocol("WM_DELETE_WINDOW",self.request_close)
         app.window_settings.attach(self,"video_preview")
         self.grab_set()
         self.start_prepare()
 
+    def fit_preview(self, event):
+        # On smaller displays keep the list and text editor ahead of the help text.
+        if event.height < 690:
+            self.source_hint.grid_remove()
+        elif not self.source_hint.winfo_manager():
+            self.source_hint.grid()
+
     def show_panel(self, name):
         if self.panel == "edit" and not self.timing.apply_pending():return
         self.panel = None if self.panel == name else name
-        self.timing.grid_remove();self.style_panel.grid_remove()
+        self.timing.grid_remove();self.time_controls.grid_remove();self.style_panel.grid_remove()
         if self.panel == "edit":
             self.timing.grid()
+            self.time_controls.grid()
         elif self.panel == "style":self.style_panel.grid()
-        self.edit_button.configure(text="字幕編集を閉じる" if self.panel=="edit" else "字幕を編集…")
+        self.edit_button.configure(text="編集欄を隠す" if self.panel=="edit" else "話者・文章を編集")
         self.style_button.configure(text="見た目の調整を閉じる" if self.panel=="style" else "位置・文字サイズ…")
+
+    def edit_displayed(self, event):
+        if self.playback_path or not self.bounds or not self.layout:
+            return
+        x1, y1, x2, y2 = self.bounds
+        if not (x1 <= event.x <= x2 and y1 <= event.y <= y2):
+            return
+        current = self.layout.index_at(self.shown_time)
+        if current is None:
+            return
+        cue = self.layout.cues[current]
+        target = cue["segment_index"]
+        # Overlapping speakers occupy separate lines, or right-to-left columns.
+        if len(cue.get("segment_indices", ())) > 1:
+            second = event.x < (x1+x2)/2 if self.settings["direction"] == "vertical" else event.y >= (y1+y2)/2
+            target = cue["segment_indices"][int(second)]
+        self.drag_origin = None
+        if self.panel != "edit":
+            self.show_panel("edit")
+        if self.timing.select_current(target):
+            self.timing.edit_text()
+        return "break"
 
     def edit_problem(self):
         if self.panel != "edit":self.show_panel("edit")
@@ -492,6 +535,14 @@ class VideoPreviewDialog(tk.Toplevel):
             self.settings=normalize_layout(self.settings)
             self.app.save_video_preview(self, edits_only=edits_only)
         except Exception as exc:messagebox.showerror("字幕を保存できません" if edits_only else "動画を保存できません",str(exc),parent=self)
+
+    def request_close(self):
+        editor = self.timing
+        if editor.history or (editor.loaded is not None and editor.form() != editor.loaded):
+            if not messagebox.askyesno("字幕の編集", "保存していない字幕の変更を破棄して閉じますか？",
+                                      parent=self, default="no"):
+                return
+        self.destroy()
 
     def destroy(self):
         if self.closed:return

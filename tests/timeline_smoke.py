@@ -62,6 +62,16 @@ def check_timeline(app, folder, errors):
         assert dialog, errors
         line = dialog.timeline
         ready()
+        editor = dialog.timing
+        assert dialog.panel == 'edit' and editor.listing.winfo_ismapped()
+        assert editor.listing.selection() == ('0',) and editor.name.get() == '田中'
+        editor.name.set('田中さん')
+        assert editor.apply_button.instate(['!disabled']) and line.undo_button.instate(['!disabled'])
+        editor.apply_button.invoke()
+        assert dialog.layout.cues[0]['lines'][0] == '田中さん'
+        line.undo_button.invoke()
+        ready()
+        assert editor.name.get() == '田中' and editor.apply_button.instate(['disabled'])
         assert line.canvas.find_withtag('wave') and line.canvas.find_withtag('clip')
         gesture(.42, 1.02, 'start')
         gesture(2.58, 2.18, 'end')
@@ -91,10 +101,21 @@ def check_timeline(app, folder, errors):
         first_fraction, last_fraction = line.scrollbar.get()
         assert math.isclose(last_fraction - first_fraction, .5, abs_tol=1e-6), line.scrollbar.get()
         print('Timeline zoom:', line.view, 'scrollbar:', line.scrollbar.get(), flush=True)
+        editor.text.delete('1.0', 'end')
+        editor.text.insert('1.0', '会議を始めます。')
+        editor.listing.selection_set('1')
+        ready()
+        assert editor.index == 1 and dialog.layout.index_at(dialog.shown_time) == 1
+        assert line.track.clips[0].label == '田中：会議を始めます。'
+        assert app.segments[0]['text'] == '字幕の時刻を確認します。'
+        editor.listing.selection_set('0')
+        ready()
         dialog.edits_button.invoke()
         launch.assert_not_called()
         assert app.video_preview is None and not errors, errors
         saved = json.loads((folder / 'edited.json').read_text('utf8'))
+        assert saved['segments'][0]['text_manual'] and saved['segments'][0]['text'] == '会議を始めます。'
+        assert app.editor.get('1.0', 'end-1c') == '会議を始めます。'
         assert saved['segments'][0]['start'] == .4 and saved['segments'][0]['caption_timing'] == first
         assert '00:00:00,400' not in subtitle_text(saved['segments'])
         app.display_result(folder / 'edited.json')
@@ -104,6 +125,9 @@ def check_timeline(app, folder, errors):
         ready()
         assert line.track.clips[0].start == round(first['start'] * 100)
         dialog.edit_button.invoke()
+        assert dialog.panel is None
+        dialog.edit_button.invoke()
+        assert dialog.timing.text.get('1.0', 'end-1c') == '会議を始めます。'
         dialog.timing.start.set('0.29')
         dialog.timing.end.set('2.01')
         assert dialog.timing.apply_pending()
@@ -117,14 +141,36 @@ def check_timeline(app, folder, errors):
         assert dialog.result['segments'][0]['caption_timing'] == first
         dialog.timing.start.set('1.20')
         assert dialog.timing.apply_pending() and line.track.clips[0].start == 120
-        with patch('tkinter.filedialog.asksaveasfilename', return_value=str(output)):
+        editor = dialog.timing
+        editor.registered.current(editor.choices.index(('video', 'b')))
+        editor.registered.event_generate('<<ComboboxSelected>>')
+        root.update()
+        assert editor.name.get() == '佐藤'
+        editor.name.set('佐藤さん')
+        editor.text.delete('1.0', 'end')
+        editor.text.insert('1.0', '本日の会議を始めます。')
+        # Export must include changes even when the user skips the Apply button.
+        with patch('tkinter.filedialog.asksaveasfilename', return_value=str(output)), \
+                patch.object(app, 'learn_corrected_speaker') as learn:
             dialog.save_button.invoke()
         assert not errors, errors
+        learn.assert_called_once_with(app.segments[0], 'a')
+        assert app.table.item('0', 'values')[2:] == ('佐藤さん', '本日の会議を始めます。')
         launch.assert_called_once()
+        assert dialog.layout.cues[0]['lines'] == ['佐藤さん', '本日の会議を始めます。']
+        assert dialog.layout.cues[1]['lines'] == ['佐藤さん', '次の字幕です。']
+        expected = dialog.layout.layer(0).getchannel('R').tobytes()
         job = folder / 'render'
         job.mkdir()
         run_render_job(launch.call_args.args[0], job)
 
+    # Compare the actual white glyphs in the MP4 with the edited preview, allowing
+    # for compression and antialiasing at the edges of the letters.
+    frame = subprocess.check_output([*ffmpeg, '-ss', '1.6', '-i', str(output), '-frames:v', '1',
+                                     '-pix_fmt', 'gray', '-f', 'rawvideo', 'pipe:1'])
+    white = {i for i, pixel in enumerate(expected) if pixel > 160}
+    actual = {i for i, pixel in enumerate(frame) if pixel > 160}
+    assert white and len(white & actual) > .85 * len(white | actual)
     # On black video, white glyphs must only appear inside the new interval.
     raw = subprocess.check_output([*ffmpeg, '-i', str(output), '-an', '-vf', 'scale=160:90,format=gray',
                                    '-f', 'rawvideo', 'pipe:1'])
@@ -134,4 +180,4 @@ def check_timeline(app, folder, errors):
         return max(raw[offset:offset+size]) > 90
     assert not visible(.8) and not visible(1.12) and visible(1.28) and visible(2.12)
     assert not visible(2.32) and visible(3.4)
-    print('Caption timeline: handles, move, undo, seek, waveform, save and rendered frames OK')
+    print('Caption preview: timing, undo, seek, waveform, transcript, speakers and rendered frames OK')

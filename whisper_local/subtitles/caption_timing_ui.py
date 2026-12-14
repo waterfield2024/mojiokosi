@@ -1,17 +1,19 @@
-"""Pinned text, speaker-name and timing editor for the playing MP4 preview."""
+"""Edit a selected utterance without interrupting playback or changing the original."""
 from copy import deepcopy
 import tkinter as tk
 from tkinter import ttk
-from whisper_local.subtitles.caption_timing import timed_segments, validate_change, CaptionProblem
-from whisper_local.video.video_layout import CaptionLayout
+
+from whisper_local.core.engine import timestamp
 from whisper_local.speakers.speakers import speaker_name, UNKNOWN
-from whisper_local.video.preview_speakers import TARGET, assign_registered
-from whisper_local.ui.ui_theme import style_text
+from whisper_local.subtitles.caption_timing import timed_segments, validate_change, CaptionProblem
+from whisper_local.ui.ui_theme import FONT, style_text
+from whisper_local.video.preview_speakers import TARGET, NEW_SPEAKER, edit_speaker, speaker_choices
+from whisper_local.video.video_layout import CaptionLayout
 
 
 class CaptionTimingEditor(ttk.Frame):
     def __init__(self, parent, dialog):
-        super().__init__(parent)
+        super().__init__(parent, padding=(12, 0, 0, 0))
         self.dialog = dialog
         self.index = None
         self.history = []
@@ -19,88 +21,167 @@ class CaptionTimingEditor(ttk.Frame):
         self.start = tk.StringVar()
         self.end = tk.StringVar()
         self.name = tk.StringVar()
-        self.target = None
-        self.profile_ids = [None]
+        self.speaker = ("video", "")
+        self.choices = []
         self.profiles = {}
-        self.feedback = tk.StringVar(value="話者の選択はこの字幕だけに反映します。話者名の編集は同じ話者の全字幕に反映します。")
-        self.indices = [i for i,s in enumerate(dialog.result["segments"]) if str(s["text"]).strip()]
-        self.columnconfigure(0,weight=1)
-        selection = ttk.Frame(self);selection.grid(row=0,column=0,sticky="ew",pady=(8,4))
-        ttk.Label(selection,text="調整する字幕").pack(side="left")
-        self.choice = ttk.Combobox(selection,state="readonly",width=25)
-        self.choice.pack(side="left",fill="x",expand=True,padx=8)
-        self.choice.configure(values=[self.label(i) for i in self.indices])
-        self.choice.bind("<<ComboboxSelected>>",self.choose)
-        ttk.Button(selection,text="表示中を選ぶ",command=self.select_current).pack(side="right")
-        content = ttk.Frame(self);content.grid(row=1,column=0,sticky="ew",pady=(0,5))
-        identity = ttk.Frame(content);identity.pack(side="left",padx=(0,10))
-        ttk.Label(identity,text="この字幕の話者").grid(row=0,column=0,sticky="w",padx=(0,6))
-        self.registered = ttk.Combobox(identity,state="disabled",width=18,postcommand=self.refresh_profiles)
-        self.registered.grid(row=0,column=1,sticky="ew")
-        self.registered.bind("<<ComboboxSelected>>",self.choose_registered)
-        ttk.Label(identity,text="話者名").grid(row=1,column=0,sticky="w",padx=(0,6))
-        self.name_entry = ttk.Entry(identity,textvariable=self.name,width=18,state="disabled")
-        self.name_entry.grid(row=1,column=1,sticky="ew",pady=(3,0));self.name_entry.bind("<Return>",lambda event:self.apply_pending())
-        ttk.Label(content,text="文章").pack(side="left",padx=(0,6))
-        self.text = tk.Text(content,height=2,width=20,wrap="word",font=("Yu Gothic UI",10),undo=True,state="disabled")
-        style_text(self.text)
-        scroll = ttk.Scrollbar(content,orient="vertical",command=self.text.yview);scroll.pack(side="right",fill="y")
-        self.text.configure(yscrollcommand=scroll.set);self.text.pack(side="left",fill="both",expand=True)
-        self.text.bind("<Control-Return>",self.apply_shortcut)
-        controls = ttk.Frame(self);controls.grid(row=2,column=0,sticky="ew")
-        self.entries = []
-        for label,variable,edge in (("開始（秒）",self.start,"start"),("終了（秒）",self.end,"end")):
-            ttk.Label(controls,text=label).pack(side="left")
-            entry = ttk.Spinbox(controls,textvariable=variable,from_=0,to=9999999,increment=.1,width=9,
-                                format="%.2f",command=self.apply_pending)
-            entry.pack(side="left",padx=(4,4));self.entries.append(entry)
-            entry.bind("<Return>",lambda event:self.apply_pending())
-            ttk.Button(controls,text="今を開始に" if edge=="start" else "今を終了に",
-                       command=lambda which=edge:self.capture(which)).pack(side="left",padx=(0,10))
-        ttk.Button(controls,text="反映",width=5,command=self.apply_pending).pack(side="left")
-        ttk.Label(self,textvariable=self.feedback,wraplength=760).grid(row=3,column=0,sticky="w",pady=(4,0))
+        self.feedback = tk.StringVar(value="字幕を準備しています…")
+        self.indices = [i for i, row in enumerate(dialog.result["segments"])
+                        if str(row["text"]).strip() or row.get("text_manual")]
+        self.snapshot = None
+        self.list_values = {}
+        self.columnconfigure(0, weight=1)
+        self.rowconfigure(1, weight=1)
+        header = ttk.Frame(self)
+        header.grid(row=0, column=0, sticky="ew", pady=(0, 5))
+        ttk.Label(header, text="話者・文字起こし", style="Step.TLabel").pack(side="left")
+        self.current_button = ttk.Button(header, text="表示中を選ぶ", command=self.select_current, state="disabled")
+        self.current_button.pack(side="right")
 
-    def label(self, index):
-        row = self.dialog.result["segments"][index]
-        name = speaker_name(row.get("speaker"),self.dialog.result.get("speakers"))
-        text = " ".join(str(row["text"]).split())
-        return f"{index+1}. {name+'：' if name else ''}{text[:100] or '（字幕なし）'}"
+        listing = ttk.Frame(self)
+        listing.grid(row=1, column=0, sticky="nsew")
+        self.listing = ttk.Treeview(listing, columns=("time", "line"), show="", selectmode="browse", height=1)
+        self.listing.column("time", width=69, minwidth=60, stretch=False, anchor="center")
+        self.listing.column("line", width=236, minwidth=100)
+        scroll = ttk.Scrollbar(listing, orient="vertical", command=self.listing.yview)
+        scroll.pack(side="right", fill="y")
+        self.listing.configure(yscrollcommand=scroll.set)
+        self.listing.pack(side="left", expand=True, fill="both")
+        self.listing.bind("<<TreeviewSelect>>", self.choose)
+        self.listing.bind("<ButtonPress-1>", self.replay_selected)
+        self.listing.bind("<Return>", self.edit_text)
+        self.listing.bind("<Double-Button-1>", self.edit_text)
+
+        identity = ttk.Frame(self)
+        identity.grid(row=2, column=0, sticky="ew", pady=(8, 4))
+        identity.columnconfigure((0, 1), weight=1, uniform="speaker")
+        ttk.Label(identity, text="この字幕の話者").grid(row=0, column=0, sticky="w")
+        self.scope = ttk.Label(identity, text="話者名")
+        self.scope.grid(row=0, column=1, sticky="w", padx=(4, 0))
+        self.registered = ttk.Combobox(identity, state="disabled", width=12, postcommand=self.refresh_profiles)
+        self.registered.grid(row=1, column=0, sticky="ew", padx=(0, 4))
+        self.registered.bind("<<ComboboxSelected>>", self.choose_speaker)
+        self.name_entry = ttk.Entry(identity, textvariable=self.name, width=12, state="disabled")
+        self.name_entry.grid(row=1, column=1, sticky="ew", padx=(4, 0))
+        self.name_entry.bind("<Return>", self.apply_shortcut)
+        self.text_label = ttk.Label(self, text="文字起こし")
+        self.text_label.grid(row=3, column=0, sticky="w", pady=(2, 2))
+        content = ttk.Frame(self)
+        content.grid(row=4, column=0, sticky="nsew")
+        self.text = tk.Text(content, height=3, width=15, wrap="char", font=(FONT, 11),
+                            undo=True, state="disabled", padx=6, pady=4)
+        style_text(self.text)
+        scroll = ttk.Scrollbar(content, orient="vertical", command=self.text.yview)
+        scroll.pack(side="right", fill="y")
+        self.text.configure(yscrollcommand=scroll.set)
+        self.text.pack(side="left", fill="both", expand=True)
+        self.text.bind("<Control-Return>", self.apply_shortcut)
+        if self.tk.call("tk", "windowingsystem") == "aqua":
+            self.text.bind("<Command-Return>", self.apply_shortcut)
+        footer = ttk.Frame(self)
+        footer.grid(row=5, column=0, sticky="ew", pady=(5, 0))
+        self.apply_button = ttk.Button(footer, text="反映", width=6, style="Soft.TButton",
+                                       command=self.apply_pending, state="disabled")
+        self.apply_button.pack(side="right", padx=(5, 0))
+        feedback = ttk.Label(footer, textvariable=self.feedback, style="Sub.TLabel", wraplength=218, width=1)
+        feedback.pack(side="left", fill="x", expand=True)
+        feedback.bind("<Configure>", lambda event: feedback.configure(wraplength=max(100, event.width)))
+
+        self.text.bind("<<Modified>>", self.text_modified)
+        self.bind("<Configure>", self.fit_editor)
+        for value in (self.start, self.end, self.name):
+            value.trace_add("write", self.modified)
+
+    def fit_editor(self, event):
+        # Leave room for multiple list rows when the timeline has more than one lane.
+        available = event.height - 5 * self.name_entry.winfo_reqheight()
+        lines = 1 if available < 110 else 2 if available < 185 else 3 if available < 320 else 4
+        if available < 150:
+            self.text_label.grid_remove()
+        elif not self.text_label.winfo_manager():
+            self.text_label.grid()
+        if self.text.cget("height") != lines:
+            self.text.configure(height=lines)
+
+    def time_controls(self, parent):
+        controls = ttk.Frame(parent)
+        self.entries = []
+        for label, variable, edge in (("開始（秒）", self.start, "start"), ("終了（秒）", self.end, "end")):
+            ttk.Label(controls, text=label).pack(side="left")
+            entry = ttk.Spinbox(controls, textvariable=variable, from_=0, to=9999999, increment=.1,
+                                width=8, format="%.2f", command=self.apply_pending, state="disabled")
+            entry.pack(side="left", padx=(4, 4))
+            self.entries.append(entry)
+            entry.bind("<Return>", self.apply_shortcut)
+            ttk.Button(controls, text="今を開始に" if edge == "start" else "今を終了に", width=0,
+                       command=lambda which=edge: self.capture(which)).pack(side="left", padx=(0, 10))
+        ttk.Button(controls, text="時刻を反映", width=0, command=self.apply_pending).pack(side="left")
+        return controls
 
     def form(self):
-        return self.start.get(),self.end.get(),self.text.get("1.0","end-1c"),self.name.get(),self.target
+        return self.start.get(), self.end.get(), self.text.get("1.0", "end-1c"), self.name.get(), self.speaker
+
+    def text_modified(self, event):
+        if self.text.edit_modified():
+            self.text.edit_modified(False)
+            self.modified()
+
+    def modified(self, *_):
+        if self.loaded is None:
+            return
+        dirty = self.form() != self.loaded
+        self.apply_button.configure(state="normal" if dirty else "disabled")
+        self.dialog.timeline.undo_button.configure(state="normal" if dirty or self.history else "disabled")
 
     def refresh_profiles(self):
-        try:self.profiles = self.dialog.app.speaker_memory.load()
-        except (OSError,ValueError) as exc:
+        try:
+            self.profiles = self.dialog.app.speaker_memory.load()
+        except (OSError, ValueError) as exc:
+            self.profiles = {}
             self.feedback.set(f"登録済みの話者を読み込めません：{exc}")
-        row = self.dialog.result["segments"][self.index] if self.index is not None else {}
-        current = speaker_name(row.get("speaker"),self.dialog.result.get("speakers")) or "未設定"
-        labels = [f"現在の話者：{current}"]
-        self.profile_ids = [None]
-        ordered = sorted(self.profiles.items(),key=lambda item:(item[1]["name"],item[0]))
-        for key,profile in ordered:
-            name = profile["name"]
-            same = [other for other,p in ordered if p["name"]==name]
-            if len(same)>1:
-                length = 6
-                while len({other[-length:] for other in same})<len(same):length += 1
-                name += "（"+key[-length:]+"）"
-            labels.append(name);self.profile_ids.append(key)
-        if self.target and self.target not in self.profile_ids:
-            labels.append("選択した話者（登録を確認してください）");self.profile_ids.append(self.target)
-        self.registered.configure(values=labels,state="readonly")
-        self.registered.current(self.profile_ids.index(self.target))
+        choices = speaker_choices(self.dialog.result, self.profiles, self.dialog.app.speakers)
+        if self.speaker not in choices:
+            choices[self.speaker] = "選択中の話者（要確認）"
+        self.choices = list(choices)
+        self.registered.configure(values=list(choices.values()), state="readonly")
+        self.registered.current(self.choices.index(self.speaker))
 
-    def choose_registered(self,event=None):
+    def show_name(self, name):
+        kind, speaker = self.speaker
+        self.name.set(name)
+        self.name_entry.configure(state="readonly" if kind == "registered" else "normal")
+        if kind == "registered":
+            self.scope.configure(text="登録名")
+        elif kind == "new" or speaker in ("", UNKNOWN):
+            self.scope.configure(text="新しい話者名")
+        else:
+            self.scope.configure(text="話者名（共通）")
+
+    def choose_speaker(self, event=None):
         position = self.registered.current()
-        if self.index is None or position<0:return
-        row = self.dialog.result["segments"][self.index]
-        self.target = self.profile_ids[position] or row.get(TARGET)
-        name = self.profiles.get(self.target,{}).get("name") if self.target else None
-        self.name.set(name or speaker_name(row.get("speaker"),self.dialog.result.get("speakers")))
-        self.name_entry.configure(state="readonly" if self.target else "normal")
-        self.feedback.set("「反映」で、この字幕だけを選んだ話者に変更します。" if self.target else
-                          "話者の選択はこの字幕だけ、話者名の編集は同じ話者の全字幕に反映します。")
+        if self.index is None or position < 0:
+            return
+        choice = self.choices[position]
+        if choice == self.speaker and choice[0] != "registered":
+            return
+        self.speaker = choice
+        kind, speaker = choice
+        if kind == "registered":
+            self.show_name(self.profiles[speaker]["name"])
+        else:
+            self.show_name(speaker_name(speaker, self.dialog.result.get("speakers")))
+        if choice == NEW_SPEAKER:
+            self.name_entry.focus_set()
+            self.feedback.set("この字幕の新しい話者名を入力してください。")
+        else:
+            self.feedback.set("話者の選択はこの字幕だけに反映します。")
+        self.modified()
+
+    def edit_text(self, event=None):
+        if self.index is not None:
+            self.text.focus_set()
+            self.text.mark_set("insert", "1.0")
+            self.text.see("insert")
+        return "break"
 
     def apply_shortcut(self, event=None):
         self.apply_pending()
@@ -113,38 +194,101 @@ class CaptionTimingEditor(ttk.Frame):
         value = row.get("caption_timing",row)
         return value["start"],value["end"]
 
+    def refresh_list(self):
+        result = self.dialog.result
+        if self.snapshot is result:
+            return
+        timings = {row["_caption_index"]: row["start"]
+                   for row in timed_segments(result["segments"], self.dialog.duration)}
+        names = result.get("speakers")
+        for index in self.indices:
+            row = result["segments"][index]
+            start = timings.get(index, row.get("caption_timing", row)["start"])
+            label = timestamp(start)[:8]
+            if label.startswith("00:"):
+                label = label[3:]
+            name = speaker_name(row.get("speaker"), names)
+            text = " ".join(row["text"].split())[:120] or "（字幕なし）"
+            values = (label, f"{name}：{text}" if name else text)
+            if index not in self.list_values:
+                self.listing.insert("", "end", iid=str(index), values=values)
+            elif self.list_values[index] != values:
+                self.listing.item(str(index), values=values)
+            self.list_values[index] = values
+        self.snapshot = result
+
+    def highlight(self):
+        item = str(self.index)
+        if self.listing.selection() != (item,):
+            self.listing.selection_set(item)
+        self.listing.focus(item)
+        self.listing.see(item)
+
     def load(self, index):
+        self.loaded = None
         self.index = index
-        self.choice.configure(values=[self.label(i) for i in self.indices])
-        self.choice.current(self.indices.index(index))
-        start,end = self.interval(index)
-        self.start.set(f"{start:.2f}");self.end.set(f"{end:.2f}")
+        self.refresh_list()
+        self.highlight()
+        start, end = self.interval(index)
+        self.start.set(f"{start:.2f}")
+        self.end.set(f"{end:.2f}")
+        for entry in self.entries:
+            entry.configure(state="normal")
         row = self.dialog.result["segments"][index]
-        self.target = row.get(TARGET)
-        self.name_entry.configure(state="readonly" if self.target else "normal");self.name.set(speaker_name(row.get("speaker"),self.dialog.result.get("speakers")))
+        speaker = row.get("speaker") or ""
+        self.speaker = ("registered", row[TARGET]) if row.get(TARGET) else ("video", speaker)
+        self.show_name(speaker_name(speaker, self.dialog.result.get("speakers")))
+        self.feedback.set("話者名の変更は同じ話者の全字幕に反映します。" if speaker and not row.get(TARGET) and speaker != UNKNOWN
+                          else "話者を選んで、この字幕だけを変更できます。")
         self.refresh_profiles()
-        self.text.configure(state="normal");self.text.delete("1.0","end");self.text.insert("1.0",row["text"]);self.text.edit_reset()
+        self.text_label.configure(text=f"字幕 {index+1} の文章")
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.insert("1.0", row["text"])
+        self.text.edit_reset()
+        self.text.edit_modified(False)
+        self.text.see("1.0")
+        self.current_button.configure(state="normal")
         self.loaded = self.form()
         self.dialog.timeline.refresh()
+        self.modified()
 
     def choose(self, event=None):
-        target = self.indices[self.choice.current()]
+        selected = self.listing.selection()
+        if not selected or self.dialog.source is None:
+            return
+        target = int(selected[0])
+        if target == self.index:
+            return
         if not self.apply_pending():
-            if self.index is not None:self.choice.current(self.indices.index(self.index))
+            self.highlight()
             return
         self.load(target)
-        self.feedback.set("話者を選ぶか、文章・時刻を編集して「反映」。話者の選択はこの字幕だけに反映します。")
-        if self.dialog.source is not None:self.dialog.seek_to(max(0.,self.interval(target)[0]-.2))
+        self.seek_selected()
 
-    def select_current(self):
+    def replay_selected(self, event):
+        # Playback may have moved on while the user edited the selected line.
+        if self.index is not None and self.listing.identify_row(event.y) == str(self.index):
+            self.seek_selected()
+
+    def seek_selected(self):
+        start, end = self.interval(self.index)
+        # Seek just inside this caption, not into the previous speaker's line.
+        self.dialog.seek_to(start + max(0., min(.05, (end - start) / 2)))
+
+    def select_current(self, target=None):
         dialog = self.dialog
-        cue = dialog.layout.index_at(dialog.shown_time) if dialog.layout else None
-        if cue is None:
-            self.feedback.set("この位置には字幕がありません。上の一覧から調整する字幕を選んでください。")
-            return
-        target = dialog.layout.cues[cue]["segment_index"]
-        if self.apply_pending():
-            self.load(target);self.feedback.set("表示中の字幕を選びました。再生中もこの字幕を選択したまま調整できます。")
+        if target is None:
+            cue = dialog.layout.index_at(dialog.shown_time) if dialog.layout else None
+            if cue is None:
+                self.feedback.set("ここには字幕がありません。一覧から選んでください。")
+                return False
+            target = dialog.layout.cues[cue]["segment_index"]
+        if not self.apply_pending():
+            return False
+        self.load(target)
+        self.feedback.set("再生中も編集する字幕は固定されます。")
+        return True
 
     def ensure_selection(self):
         if self.index is not None or self.dialog.source is None or not self.indices:return
@@ -175,26 +319,15 @@ class CaptionTimingEditor(ttk.Frame):
             row = candidate["segments"][self.index]
             old = (deepcopy(row),deepcopy(candidate.get("speakers",{})),deepcopy(candidate.get("speaker_name_edits")),
                    deepcopy(candidate.get("speaker_memory_links")))
+            if self.loaded[3:] != (self.name.get(), self.speaker):
+                profiles = dialog.app.speaker_memory.load() if self.speaker[0] == "registered" else {}
+                edit_speaker(candidate, self.index, self.speaker, self.name.get(), profiles)
             if self.loaded[:2] != (self.start.get(),self.end.get()):
-                row["caption_timing"] = validate_change(dialog.result["segments"],self.index,self.start.get(),self.end.get(),dialog.duration)
+                row["caption_timing"] = validate_change(candidate["segments"],self.index,self.start.get(),self.end.get(),dialog.duration)
             text = self.text.get("1.0","end-1c").strip()
             if text and not row["text"].strip():
                 validate_change(dialog.result["segments"],self.index,self.start.get(),self.end.get(),dialog.duration)
             if row["text"] != text:row.update(text=text,words=[])
-            name = self.name.get().strip();speaker = row.get("speaker","")
-            if (speaker and not name) or len(name)>30 or any(ord(c)<32 for c in name):
-                raise ValueError("話者名は改行を含まない1〜30文字で入力してください。")
-            if self.target:
-                assign_registered(candidate,self.index,self.target,dialog.app.speaker_memory.load())
-            elif name != self.loaded[3]:
-                if not speaker or speaker == UNKNOWN:
-                    number = 0
-                    used = set(candidate.get("speakers",{})) | {s.get("speaker","") for s in candidate["segments"]}
-                    while f"speaker_{number:02d}" in used:number += 1
-                    speaker = f"speaker_{number:02d}"
-                    row.update(speaker=speaker,speaker_manual=True,speaker_review=False)
-                candidate.setdefault("speakers",{})[speaker] = name
-                candidate.setdefault("speaker_name_edits",{})[speaker] = name
             problem=None
             try:layout = CaptionLayout(candidate,dialog.width,dialog.height,dialog.duration,dialog.settings)
             except CaptionProblem as exc:layout=None;problem=exc
@@ -204,8 +337,7 @@ class CaptionTimingEditor(ttk.Frame):
             self.history.append((self.index,old));self.history = self.history[-50:]
         dialog.result = candidate;dialog.layout = layout;dialog.set_caption_problem(problem)
         self.load(self.index)
-        self.feedback.set(f"字幕 {self.index+1} の変更を反映しました。" + ("話者の変更はこの字幕だけです。" if self.target else
-                          "話者名の編集は同じ話者の全字幕に反映されます。"))
+        self.feedback.set(f"字幕 {self.index+1} をプレビューに反映しました。")
         if dialog.frame is not None and not dialog.busy and dialog.seek_id is None:
             dialog.enable_save(layout)
         dialog.draw()
