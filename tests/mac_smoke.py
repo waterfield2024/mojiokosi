@@ -36,6 +36,8 @@ with patch.object(App, 'preload_live_models'), patch.object(App, 'schedule_live_
         assert displays() and monitors()
         from download_smoke import check_download
         check_download(app, Path(data.name) / 'download', errors)
+        from clip_smoke import check_clip
+        check_clip(app, Path(data.name) / 'clip', errors)
         from timeline_smoke import check_timeline
         check_timeline(app, Path(data.name) / 'timeline', errors)
         app.open_history()

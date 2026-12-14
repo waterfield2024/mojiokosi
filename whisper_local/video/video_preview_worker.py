@@ -46,7 +46,13 @@ def main():
                     player.close();player=None
                 if op=="play":
                     try:
-                        player=Playback(source,max(0.,float(request["seconds"])),duration,audio,request["epoch"])
+                        start = max(0., float(request["seconds"]))
+                        end = duration
+                        if request.get("end") is not None:
+                            from whisper_local.video.clip_range import ClipRange
+                            clip = ClipRange.checked({"start": request["seconds"], "end": request["end"]}, duration)
+                            start, end = clip.start_cs / 100, clip.end_cs / 100
+                        player=Playback(source,start,end,audio,request["epoch"])
                         player.report("starting")
                     except Exception as exc:emit("play_error",epoch=request["epoch"],text=str(exc))
                 elif op in ("pause","resume") and player and player.epoch==request["epoch"]:

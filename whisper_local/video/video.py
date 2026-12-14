@@ -264,28 +264,47 @@ def run_render_job(request, job):
         raise ValueError("保存先の拡張子は .mp4 にしてください。")
     folder = Path(request["result_folder"]).resolve()
     prepared = request.get("prepared_video")
+    if "clip" in request and (not prepared or not Path(prepared).is_file()):
+        raise FileNotFoundError("切り抜く元動画が見つかりません。動画を開き直してください。")
     source = Path(prepared).resolve() if prepared and Path(prepared).is_file() else get_source(result, folder)
-    if source.resolve() == output:
+    if source.resolve() == output or (output.exists() and output.samefile(source)):
         raise ValueError("元動画と同じファイル名には保存できません。別の名前を指定してください。")
     emit("status", text="元動画のサイズと長さを確認中…")
     width, height, duration = inspect_video(source)
+    seek, limit, clip = [], [], None
+    if "clip" in request:
+        from whisper_local.video.clip_range import ClipRange
+        clip = ClipRange.checked(request["clip"], duration)
+        seek = ["-ss", f"{clip.start_cs / 100:.2f}"]
+        # Match the player's clock for delayed audio and silent tails. Without
+        # padding, a cut after the last audio sample would have an empty stream.
+        limit = ["-t", f"{clip.seconds:.2f}", "-af", "aresample=async=1:first_pts=0,apad",
+                 "-abort_on", "empty_output_stream"]
     direction = request.get("caption_direction", "horizontal")
     if direction not in {"horizontal", "vertical"}:
         raise ValueError("字幕の向きが正しくありません。")
     position = request.get("caption_position", "right")
     if position not in {"left", "right"}:
         raise ValueError("字幕の位置が正しくありません。")
-    if request.get("caption_layout") is not None and not any(s["text"].strip() for s in result["segments"]):
+    if request.get("caption_layout") is not None or clip:
         cues = []
-        filters = ["-map", "0:V:0", "-map", "0:a:0?", "-vf", NORMALIZE]
-    elif request.get("caption_layout") is not None:
-        from whisper_local.video.video_layout import CaptionLayout
-        layout = CaptionLayout(result, width, height, duration, request["caption_layout"])
-        emit("status", text="プレビューで調整した字幕を準備中…")
-        cues = layout.write_track(job)
-        filters = ["-f", "concat", "-safe", "0", "-i", "layout.ffconcat",
-                   "-filter_complex", f"[0:V:0]{NORMALIZE}[base];[1:v]format=rgba[subs];[base][subs]overlay=x=0:y=0:eof_action=pass[out]",
-                   "-map", "[out]", "-map", "0:a:0?", "-fps_mode", "passthrough"]
+        if any(s["text"].strip() for s in result["segments"]):
+            from whisper_local.video.video_layout import CaptionLayout
+            settings = request.get("caption_layout") or {"direction": direction, "position": position}
+            layout = CaptionLayout(result, width, height, duration, settings)
+            if clip:
+                layout.restrict_to(clip)
+            cues = layout.cues
+        if cues:
+            emit("status", text="プレビューで調整した字幕を準備中…")
+            layout.write_track(job)
+            filters = ["-f", "concat", "-safe", "0", "-i", "layout.ffconcat",
+                       "-filter_complex", f"[0:V:0]{NORMALIZE}[base];[1:v]format=rgba[subs];[base][subs]overlay=x=0:y=0:eof_action=pass[out]",
+                       "-map", "[out]", "-map", "0:a:0?", "-fps_mode", "passthrough"]
+        else:
+            filters = ["-map", "0:V:0", "-map", "0:a:0?", "-vf", NORMALIZE]
+        if clip:
+            duration = clip.seconds
     elif direction == "vertical":
         from whisper_local.subtitles.vertical_subtitles import write_video_track
         emit("status", text="縦書き字幕を準備中…")
@@ -302,7 +321,7 @@ def run_render_job(request, job):
     temporary = partial_output(output, job)
     command = [
         str(tool_path('ffmpeg')), "-nostdin", "-hide_banner", "-nostats", "-n",
-        "-i", str(source), *filters,
+        *seek, "-i", str(source), *filters, *limit,
         "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
         "-threads", str(min(8, os.cpu_count() or 4)),
         "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
@@ -310,6 +329,8 @@ def run_render_job(request, job):
         "-progress", "pipe:1", str(temporary),
     ]
     description = "字幕付きMP4" if cues else "字幕なしのMP4"
+    if clip:
+        description = f"切り抜き動画（{duration:.2f}秒）"
     emit("status", text=f"{description}を書き出し中… {width} × {height} / {len(cues)}字幕")
     try:
         with (job / "ffmpeg.log").open("w", encoding="utf-8") as log:
@@ -336,6 +357,8 @@ def run_render_job(request, job):
                     process.wait()
         if code or not temporary.is_file() or temporary.stat().st_size == 0:
             detail = (job / "ffmpeg.log").read_text("utf-8", errors="replace")[-1800:]
+            if clip and ("Empty output stream" in detail or "Output file is empty" in detail):
+                raise ValueError("指定範囲に保存できる映像がありません。開始時刻を少し早めるか、範囲を広げてください。")
             raise RuntimeError("動画を書き出せませんでした。\n" + detail)
         os.replace(temporary, output)
     finally:

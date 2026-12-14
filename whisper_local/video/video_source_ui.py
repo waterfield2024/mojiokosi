@@ -113,10 +113,11 @@ def preview_source(parent, result, folder, selected):
     return data, selected_source
 
 
-def choose_mp4_output(preview):
+def choose_mp4_output(preview, clip=None):
     folder = preview.folder
-    if getattr(preview, "standalone", False):
-        if preview.result.get("mode") == "youtube":
+    if getattr(preview, "standalone", False) or clip:
+        if (preview.result.get("mode") == "youtube" or preview.result.get("source_mode") == "youtube"
+                or preview.result.get("video_export_mode") == "audio_subtitles"):
             downloads = Path.home() / "Downloads"
             folder = downloads if downloads.is_dir() else Path.home()
         else:
@@ -125,18 +126,24 @@ def choose_mp4_output(preview):
     stem = "音声と字幕_黒背景" if audio_only else "字幕付き"
     if not any(row["text"].strip() for row in preview.result.get("segments", [])):
         stem = "字幕なし"
+    title = "音声と字幕のMP4を保存（黒背景）" if audio_only else "字幕を焼き込んだMP4を保存"
+    if clip:
+        from whisper_local.core.engine import timestamp
+        first = timestamp(clip.start_cs / 100)[:-1].replace(":", "-")
+        last = timestamp(clip.end_cs / 100)[:-1].replace(":", "-")
+        stem = f"切り抜き_{first}_{last}"
+        title = "選択範囲をMP4で保存"
     suggested = stem + ".mp4"
     if (folder / suggested).exists():
         suggested = stem + time.strftime("_%Y%m%d_%H%M%S.mp4")
-    name = filedialog.asksaveasfilename(parent=preview,
-        title="音声と字幕のMP4を保存（黒背景）" if audio_only else "字幕を焼き込んだMP4を保存",
+    name = filedialog.asksaveasfilename(parent=preview, title=title,
         initialdir=str(folder), initialfile=suggested, defaultextension=".mp4", filetypes=[("MP4動画", "*.mp4")])
     if not name:
         return None
     output = Path(name).resolve()
     if output.suffix.lower() != ".mp4":
         raise ValueError("ファイル名の末尾は .mp4 にしてください。")
-    if output == preview.source.resolve():
+    if output == preview.source.resolve() or (output.exists() and output.samefile(preview.source)):
         raise ValueError("元動画と同じ名前には保存できません。別の名前を指定してください。")
     return output
 
@@ -170,7 +177,7 @@ class VideoControls:
         self.video_preview.lift()
         return True
 
-    def open_video(self):
+    def open_video(self, *, cut=False):
         """Start an independent preview. A results folder is created only on save."""
         if self.proc or self._focus_video_preview():
             return
@@ -181,7 +188,8 @@ class VideoControls:
                 return
             data, selected = choice
             folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_手動字幕_{uuid.uuid4().hex[:8]}"
-            self.video_preview = VideoPreviewDialog(self, data, folder, selected_source=selected, standalone=True)
+            self.video_preview = VideoPreviewDialog(self, data, folder, selected_source=selected, standalone=True,
+                                                    start_clipping=cut)
         except Exception as exc:
             messagebox.showerror("動画を開けません", str(exc), parent=self.root)
 
@@ -203,7 +211,7 @@ class VideoControls:
         except Exception as exc:
             messagebox.showerror("動画を保存できません", str(exc))
 
-    def save_video_preview(self, preview, *, edits_only=False):
+    def save_video_preview(self, preview, *, edits_only=False, clip=None, captions=True):
         if self.proc or self.video_preview is not preview:
             return
         from whisper_local.video.video_layout import normalize_layout
@@ -213,10 +221,15 @@ class VideoControls:
             self.stage = "字幕の編集を保存しました。次回のプレビューとSRT出力に反映されます。"
             preview.destroy()
             return
-        output = choose_mp4_output(preview)
+        output = choose_mp4_output(preview, clip)
         if output is None:
             return
-        if preview.standalone and not preview.result['segments']:
+        if clip:
+            # Work on a snapshot. Keep the full transcript, edit history and
+            # source recording available for another cut, even on failure.
+            result = {"segments": preview.result["segments"] if captions else [],
+                      "speakers": preview.result.get("speakers", {}) if captions else {}}
+        elif preview.standalone and not preview.result['segments']:
             result = preview.result
         else:
             self.commit_video_preview(preview, layout)
@@ -225,7 +238,10 @@ class VideoControls:
             'operation': 'video', 'result': deepcopy(result), 'caption_layout': layout,
             'caption_direction': layout['direction'], 'caption_position': layout['position'],
             'prepared_video': str(preview.source), 'result_folder': str(preview.folder), 'output': str(output),
+            **({"clip": clip.times()} if clip else {}),
         })
+        if clip:
+            return output
         preview.destroy()
 
     def commit_video_preview(self, preview, layout):

@@ -12,12 +12,14 @@ from whisper_local.ui.ui_theme import palette
 
 
 class RangeWaveform(ttk.Frame):
-    def __init__(self, parent, start_var, end_var, apply_range, *, compact=False, seek=None, drag_note=None):
+    def __init__(self, parent, start_var, end_var, apply_range, *, compact=False, seek=None, drag_note=None,
+                 video_range=False):
         super().__init__(parent)
         self.start_var, self.end_var = start_var, end_var
         self.apply_range, self.seek, self.drag_note = apply_range, seek, drag_note
         self.compact = compact
-        self.minimum = .001 if compact else .1
+        self.video_range = video_range
+        self.minimum = .01 if video_range else .001 if compact else .1
         self.overview = None
         self.origin = 0.
         self._poll_after = None
@@ -29,7 +31,11 @@ class RangeWaveform(ttk.Frame):
         self.note = tk.StringVar(self, value=self.empty_note)
         if not compact:
             header=ttk.Frame(self);header.pack(fill="x")
-            ttk.Label(header,textvariable=self.note,style="Sub.TLabel").pack(side="left")
+            if video_range:
+                ttk.Label(header, text="ドラッグで範囲を選択　／　クリックで移動　／　ホイールで拡大・縮小",
+                          style="Sub.TLabel", width=1).pack(side="left", fill="x", expand=True)
+            else:
+                ttk.Label(header,textvariable=self.note,style="Sub.TLabel").pack(side="left")
             self.full_button=ttk.Button(header,text="全体",width=6,command=lambda:self.set_view(0,self.duration or 1))
             self.full_button.pack(side="right")
             self.fit_button=ttk.Button(header,text="選択部分",width=9,command=self.fit)
@@ -179,6 +185,14 @@ class RangeWaveform(ttk.Frame):
             if left <= x <= right:
                 upper.append((x, mid - max(high[index:stop]) * scale))
                 lower.append((x, mid - min(low[index:stop]) * scale))
+        if len(upper) < 2:
+            return
+        # Keep the selection visible even when loud audio fills the entire track.
+        if self.video_range and self.spans:
+            self.canvas.create_polygon(upper + lower[::-1], fill=self._colors["scroll_hover"], outline="", tags="wave")
+            x1, x2 = (self.x_at(t) for t in self.spans[0])
+            upper = [p for p in upper if x1 <= p[0] <= x2]
+            lower = [p for p in lower if x1 <= p[0] <= x2]
         if len(upper) >= 2:
             self.canvas.create_polygon(upper + lower[::-1], fill=color, outline="", tags="wave")
 
@@ -210,7 +224,8 @@ class RangeWaveform(ttk.Frame):
             if self.compact and i == 1:
                 label = "離して反映 / Escで取消" if self.drag else "ホイールで拡大・縮小 / クリックで再生・移動 / ドラッグで範囲調整"
             canvas.create_text(self.x_at(t),height-8,text=label,anchor=("w","center","e")[i],fill=c["muted"],font=("Yu Gothic UI",8))
-        canvas.create_line(0,top,0,bottom,fill=c["diff_whisper_ink"],width=2,tags="playhead",state="hidden")
+        canvas.create_line(0,top,0,bottom,fill=c["playhead" if self.video_range else "diff_whisper_ink"],
+                           width=2,tags="playhead",state="hidden")
         self.set_playhead(self.playhead)
         if not self.compact:
             if self.duration:self.scrollbar.set(self.view[0]/self.duration,self.view[1]/self.duration)
@@ -232,10 +247,12 @@ class RangeWaveform(ttk.Frame):
         return ("start","end")[index] if distances[index]<=10 else None
 
     def hover(self,event):
-        self.canvas.configure(cursor="sb_h_double_arrow" if self.enabled and self.data and self.handle_at(event.x) else "crosshair" if self.enabled and self.data else "")
+        ready = self.enabled and (self.video_range or self.data)
+        self.canvas.configure(cursor="sb_h_double_arrow" if ready and self.handle_at(event.x) else "crosshair" if ready else "")
 
     def press(self,event):
-        if self.drag is not None or not self.enabled or not self.data or not self.spans or self.duration < self.minimum:
+        if (self.drag is not None or not self.enabled or not (self.data or self.video_range)
+                or not self.spans or self.duration < self.minimum):
             return
         self.previous_grab = self.canvas.grab_current()
         self.canvas.focus_set();self.canvas.grab_set()

@@ -199,7 +199,9 @@ class DownloadDialog(tk.Toplevel):
         ttk.Label(box, text="このファイルを使う", style="Section.TLabel").pack(anchor="w", pady=(0, 10))
         ttk.Button(box, text="文字起こしを開始", style="Accent.TButton",
                    command=lambda: self.use(self.app.start)).pack(fill="x")
-        if self.output.suffix == ".mp4":
+        if self.output.suffix.lower() == ".mp4":
+            self.cut_button = ttk.Button(box, text="動画を切り抜く…", command=lambda: self.use(self.app.open_video, cut=True))
+            self.cut_button.pack(fill="x", pady=(8, 0))
             ttk.Button(box, text="字幕を編集…", command=lambda: self.use(self.app.open_video)).pack(fill="x", pady=8)
         ttk.Button(box, text="閉じる", command=self.close).pack(side="bottom", anchor="e", pady=(14, 0))
         self.app.stage = "保存しました　" + str(self.output)
@@ -210,7 +212,7 @@ class DownloadDialog(tk.Toplevel):
         except OSError as exc:
             messagebox.showerror("保存先を開けません", str(exc), parent=self)
 
-    def use(self, action):
+    def use(self, action, **options):
         if not self.output.is_file():
             messagebox.showerror("ファイルが見つかりません", "保存先のファイルを確認してください。", parent=self)
             return
@@ -218,7 +220,7 @@ class DownloadDialog(tk.Toplevel):
         self.app.change_mode()
         self.app.source.set(str(self.output))
         self.close()
-        action()
+        action(**options)
 
     def stop_or_close(self):
         if self.job:

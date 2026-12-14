@@ -16,17 +16,22 @@ from whisper_local.core.engine import ROOT, NO_WINDOW, timestamp
 from whisper_local.live.live_process import ProcessJob
 from whisper_local.subtitles.vertical_subtitles import DIRECTIONS, POSITIONS
 from whisper_local.video.video_layout import CaptionLayout, normalize_layout
+from whisper_local.video.clip_ui import ClipPanel
 from whisper_local.subtitles.caption_timing_ui import CaptionTimingEditor
 from whisper_local.subtitles.caption_timeline_ui import CaptionTimeline
 
 
 class VideoPreviewDialog(tk.Toplevel):
-    def __init__(self, app, result, folder, *, playback_path=None, selected_source=None, standalone=False):
+    def __init__(self, app, result, folder, *, playback_path=None, selected_source=None, standalone=False,
+                 start_clipping=False):
         super().__init__(app.root)
         self.withdraw()
         self.playback_path = playback_path
         self.selected_source = selected_source
         self.standalone = standalone
+        self.start_clipping = start_clipping
+        self.play_until = None
+        self.previous_panel = None
         self.original_segment_ids = tuple(row.get("segment_id") for row in result["segments"])
         self.original_speakers = tuple(result.get("speakers", {}))
         self.app, self.result, self.folder = app, deepcopy(result), Path(folder)
@@ -60,10 +65,15 @@ class VideoPreviewDialog(tk.Toplevel):
         self.minsize(820, 620)
         outer = ttk.Frame(self, padding=12); outer.pack(fill="both", expand=True)
         outer.columnconfigure(0, weight=1); outer.rowconfigure(2, weight=1)
-        self.source_hint = ttk.Label(outer, text=("録音のみのため背景は黒です。　" if audio_only else "") +
+        header = ttk.Frame(outer)
+        header.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        self.cut_button = ttk.Button(header, text="動画を切り抜く", style="Soft.TButton",
+                                     command=self.toggle_clip, state="disabled")
+        self.cut_button.pack(side="left", padx=(0, 10))
+        self.source_hint = ttk.Label(header, text=("録音のみのため背景は黒です。　" if audio_only else "") +
             "一覧や字幕バーで発言を選択。映像の字幕はダブルクリックで編集、ドラッグで位置を調整できます。", wraplength=980)
-        if not standalone:
-            self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
+        if not standalone and not playback_path:
+            self.source_hint.pack(side="left", fill="x", expand=True)
         self.source_hint.bind("<Configure>",lambda e:self.source_hint.configure(wraplength=max(300,e.width)))
         self.style_panel = ttk.Frame(outer);self.style_panel.grid(row=5,column=0,sticky="ew",pady=6)
         controls = ttk.Frame(self.style_panel); controls.pack(fill="x",pady=(0,6))
@@ -102,7 +112,7 @@ class VideoPreviewDialog(tk.Toplevel):
         self.seek_scale = ttk.Scale(seek_row,from_=0,to=1,variable=self.seek_value,command=self.seek_changed,state="disabled",style="Preview.Horizontal.TScale")
         self.seek_scale.pack(side="left",fill="x",expand=True,padx=8)
         ttk.Label(seek_row,textvariable=self.time_text).pack(side="right")
-        actions=ttk.Frame(outer);actions.grid(row=9,column=0,sticky="ew")
+        actions=self.actions=ttk.Frame(outer);actions.grid(row=9,column=0,sticky="ew")
         toolbar=ttk.Frame(actions);toolbar.pack(side="left")
         self.edit_button=ttk.Button(toolbar,text="話者・文章を編集",command=lambda:self.show_panel("edit"),state="disabled")
         self.edit_button.pack(side="left")
@@ -115,6 +125,9 @@ class VideoPreviewDialog(tk.Toplevel):
         self.timeline = CaptionTimeline(outer, self)
         self.timeline.grid(row=4,column=0,sticky="ew")
         self.timeline.grid_remove()
+        self.cutter = ClipPanel(outer, self)
+        self.cutter.grid(row=4, column=0, sticky="ew")
+        self.cutter.grid_remove()
         self.style_panel.grid_remove()
         notice=self.notice_row=ttk.Frame(outer);notice.grid(row=7,column=0,sticky="ew")
         self.problem_button=ttk.Button(notice,text="問題の字幕を直す",command=self.edit_problem)
@@ -122,8 +135,9 @@ class VideoPreviewDialog(tk.Toplevel):
         self.notice_label=ttk.Label(notice,textvariable=self.caption_notice,wraplength=760)
         self.notice_label.pack(side="left",fill="x",expand=True)
         self.notice_label.bind("<Configure>",lambda e:self.notice_label.configure(wraplength=max(300,e.width)))
-        status_row = ttk.Frame(outer)
-        status_row.grid(row=1 if standalone else 8, column=0, sticky="ew", pady=(0, 6) if standalone else 5)
+        status_row = header if standalone else ttk.Frame(outer)
+        if not standalone:
+            status_row.grid(row=8, column=0, sticky="ew", pady=5)
         self.import_button = None
         if standalone:
             from whisper_local.subtitles.caption_import_ui import import_captions
@@ -145,7 +159,6 @@ class VideoPreviewDialog(tk.Toplevel):
             self.title("MP4の再生")
             self.timing.grid_remove()
             self.time_controls.grid_remove()
-            self.source_hint.grid_remove()
             toolbar.pack_forget()
             self.notice_row.grid_remove()
             self.save_button.pack_forget()
@@ -162,12 +175,79 @@ class VideoPreviewDialog(tk.Toplevel):
 
     def fit_preview(self, event):
         # On smaller displays keep the list and text editor ahead of the help text.
-        if event.height < 690:
-            self.source_hint.grid_remove()
+        if event.height < 690 or self.panel == "clip":
+            self.source_hint.pack_forget()
         elif not self.source_hint.winfo_manager():
-            self.source_hint.grid()
+            self.source_hint.pack(side="left", fill="x", expand=True)
+
+    def ready_status(self):
+        if self.panel == "clip":
+            return "緑の範囲を別のMP4に保存します。元動画はそのまま残ります。"
+        if self.standalone:
+            if not self.result["segments"]:
+                return "保存した記録やファイルから字幕を読み込めます。"
+            return f"字幕 {len(self.result['segments'])}件　一覧や字幕バーから編集できます。"
+        if self.playback_path:
+            return "再生できます。"
+        return "目盛りをクリックして移動　／　ホイールで拡大・縮小　／　ドラッグ中はEscで取り消し"
+
+    def toggle_clip(self):
+        if self.cutter.exporting:
+            return
+        if self.panel == "clip":
+            if self.play_until is not None:
+                self.stop_playback()
+            self.cutter.hide()
+            self.panel = None
+            self.cut_button.configure(text="動画を切り抜く")
+            self.actions.grid()
+            if not self.playback_path:
+                self.canvas.configure(cursor="fleur")
+                self.previous_button.pack(side="left", after=self.restart_button, padx=6)
+                self.next_button.pack(side="left", after=self.previous_button)
+                if self.timeline.enabled:
+                    self.timeline.sync_clip(self.source, [], self.duration, True, self.source if self.has_audio else None)
+                self.timeline.refresh()
+                self.timeline.set_playhead(self.shown_time)
+                if self.previous_panel:
+                    self.show_panel(self.previous_panel)
+                if self.import_button:
+                    self.import_button.pack(side="left", after=self.cut_button, padx=(0, 12))
+                elif self.actions.master.winfo_height() >= 690:
+                    self.source_hint.pack(side="left", fill="x", expand=True)
+            if not self.media_failed:
+                self.status.set(self.ready_status())
+            self.enable_save(self.layout and not self.busy and not self.seek_id)
+            self.draw()
+            return
+        if self.frame is None or not self.duration or self.media_failed:
+            return
+        if not self.timing.apply_pending():
+            return
+        if self.size_id:
+            self.after_cancel(self.size_id)
+            self.apply_size()
+        self.previous_panel = self.panel
+        self.panel = "clip"
+        self.canvas.configure(cursor="")
+        self.timeline.pause()
+        for panel in (self.timing, self.timeline, self.time_controls, self.style_panel, self.actions):
+            panel.grid_remove()
+        self.previous_button.pack_forget()
+        self.next_button.pack_forget()
+        self.source_hint.pack_forget()
+        if self.import_button:
+            self.import_button.pack_forget()
+        self.cut_button.configure(text="切り抜きを閉じる")
+        self.cutter.show()
+        self.status.set(self.ready_status())
+        self.draw()
 
     def show_panel(self, name):
+        if self.panel == "clip":
+            self.toggle_clip()
+            if self.panel in ("clip", name):
+                return
         if self.panel == "edit" and not self.timing.apply_pending():return
         self.panel = None if self.panel == name else name
         self.timing.grid_remove();self.time_controls.grid_remove();self.style_panel.grid_remove()
@@ -179,7 +259,7 @@ class VideoPreviewDialog(tk.Toplevel):
         self.style_button.configure(text="見た目の調整を閉じる" if self.panel=="style" else "位置・文字サイズ…")
 
     def edit_displayed(self, event):
-        if self.playback_path or not self.bounds or not self.layout:
+        if self.playback_path or self.panel == "clip" or not self.bounds or not self.layout:
             return
         x1, y1, x2, y2 = self.bounds
         if not (x1 <= event.x <= x2 and y1 <= event.y <= y2):
@@ -226,6 +306,11 @@ class VideoPreviewDialog(tk.Toplevel):
         if self.import_button is not None:
             available = self.frame is not None and not self.media_failed and not self.busy and not self.seek_id
             self.import_button.configure(state="normal" if available else "disabled")
+        if self.panel == "clip":
+            self.cutter.update_controls()
+        else:
+            can_cut = self.frame is not None and not self.media_failed and bool(self.duration)
+            self.cut_button.configure(state="normal" if can_cut else "disabled")
         self.timeline.update_actions()
 
     def finish_preparing(self):
@@ -254,6 +339,9 @@ class VideoPreviewDialog(tk.Toplevel):
             self.temp=None
 
     def start_prepare(self):
+        if self.panel == "clip":
+            self.toggle_clip()
+        self.play_until = None
         self.timeline.reset()
         for timer in (self.poll_id,self.seek_id):
             if timer:self.after_cancel(timer)
@@ -342,13 +430,12 @@ class VideoPreviewDialog(tk.Toplevel):
                         if self.seek_id:self.after_cancel(self.seek_id);self.seek_id=None
                         with Image.open(event["frame"]) as image:self.frame=image.convert("RGB")
                         self.shown_time=event["seconds"];self.finish_preparing()
-                        if self.standalone:
-                            self.status.set("保存した記録やファイルから字幕を読み込めます。" if not self.result["segments"]
-                                            else f"字幕 {len(self.result['segments'])}件　一覧や字幕バーから編集できます。")
-                        else:
-                            self.status.set("再生できます。" if self.playback_path else "目盛りをクリックして移動　／　ホイールで拡大・縮小　／　ドラッグ中はEscで取り消し")
+                        self.status.set(self.ready_status())
                         self.draw();self.enable_save(self.layout)
                         self.play_button.configure(text="▶ 再生",state="normal");self.update_timebar(self.shown_time)
+                        if self.start_clipping:
+                            self.start_clipping = False
+                            self.toggle_clip()
                         if self.resume_after_seek:
                             self.resume_after_seek=False;self.start_playback()
                     else:self.request_frame()
@@ -359,6 +446,8 @@ class VideoPreviewDialog(tk.Toplevel):
                         self.resume_after_seek=False
                         self.play_button.configure(text="▶ 再生",state="normal" if self.frame is not None else "disabled")
                         self.retry_button.pack(side="right",padx=(8,0))
+                        if self.panel == "clip":
+                            self.cutter.update_controls()
                 elif kind=="play_state" and event["epoch"]==self.play_epoch:
                     state=event["state"]
                     if state in ("starting","playing") and not self.want_playing:continue
@@ -366,9 +455,13 @@ class VideoPreviewDialog(tk.Toplevel):
                     self.play_state=state
                     if state in ("paused","ended"):
                         self.want_playing=False;self.play_button.configure(text="再生")
-                        self.shown_time=min(self.duration or event["seconds"],event["seconds"])
+                        clip_end = self.play_until if state == "ended" else None
+                        self.shown_time=clip_end or min(self.duration or event["seconds"],event["seconds"])
                         self.target_time=self.shown_time;self.update_timebar(self.shown_time);self.draw()
                         self.status.set("一時停止中。" if state=="paused" else "最後まで再生しました。「再生」で最初から再生できます。")
+                        if clip_end is not None:
+                            self.play_until = None
+                            self.status.set("選択範囲の再生が終わりました。")
                     else:
                         self.status.set("再生準備中…" if state=="starting" else "再生中。" +("（音声のない動画）" if not self.has_audio else ""))
                 elif kind=="play_error" and event["epoch"]==self.play_epoch:
@@ -403,7 +496,10 @@ class VideoPreviewDialog(tk.Toplevel):
     def update_timebar(self, seconds):
         self.seek_value.set(max(0.,min(self.maximum,seconds)))
         self.time_text.set(f"{timestamp(seconds)[:-1]} / {timestamp(self.duration or self.maximum)[:-1]}")
-        self.timeline.set_playhead(seconds)
+        if self.panel == "clip":
+            self.cutter.wave.set_playhead(seconds)
+        else:
+            self.timeline.set_playhead(seconds)
 
     def toggle_play(self):
         if self.source is None or self.media_failed or self.frame is None:return
@@ -413,16 +509,19 @@ class VideoPreviewDialog(tk.Toplevel):
         elif self.play_state in ("paused","pausing"):
             self.want_playing=True;self.play_button.configure(text="一時停止")
             self.send({"op":"resume","epoch":self.play_epoch})
-        elif self.play_state=="ended" or self.shown_time>=self.maximum:
+        elif self.shown_time>=self.maximum or (self.play_state=="ended" and self.panel != "clip"):
             self.resume_after_seek=True;self.seek_to(0)
         else:self.start_playback()
 
-    def start_playback(self):
+    def start_playback(self, start=None, end=None):
         if self.busy or self.seek_id or self.frame is None or self.source is None or self.media_failed:return
         self.play_epoch+=1;self.want_playing=True;self.play_state="starting"
         self.play_button.configure(text="一時停止");self.status.set("再生準備中…")
-        try:self.send({"op":"play","epoch":self.play_epoch,"seconds":self.shown_time})
+        self.play_until = end
+        try:self.send({"op":"play","epoch":self.play_epoch,"seconds":self.shown_time if start is None else start,
+                       "end":end})
         except (OSError,ValueError) as exc:
+            self.play_until=None
             self.want_playing=False;self.play_state="stopped";self.play_button.configure(text="再生")
             self.status.set(f"再生を開始できません：{exc}")
 
@@ -431,6 +530,7 @@ class VideoPreviewDialog(tk.Toplevel):
         self.resume_after_seek=True;self.seek_to(0)
 
     def stop_playback(self):
+        self.play_until = None
         active=self.play_state in ("starting","playing","pausing","paused")
         self.play_epoch+=1;self.want_playing=False;self.play_state="stopped";self.play_button.configure(text="再生")
         if active:
@@ -523,13 +623,15 @@ class VideoPreviewDialog(tk.Toplevel):
                      ("音声を準備しています…\nこの録音には映像がないため、背景は黒で表示します。" if self.audio_only else "動画を準備しています…"),
                 fill="#d8deeb",font=("Yu Gothic UI",13),justify="center",width=max(260,self.canvas.winfo_width()-60))
             return
-        self.timing.ensure_selection()
+        if self.panel != "clip":
+            self.timing.ensure_selection()
         cw,ch=max(1,self.canvas.winfo_width()),max(1,self.canvas.winfo_height())
         factor=min(cw/self.width,ch/self.height)
         width,height=max(1,round(self.width*factor)),max(1,round(self.height*factor))
         ox,oy=(cw-width)/2,(ch-height)/2
         composite=self.frame.resize((width,height),Image.Resampling.LANCZOS).convert("RGBA")
-        index=self.layout.index_at(self.shown_time) if self.layout else None
+        show_captions = self.panel != "clip" or self.cutter.with_captions()
+        index=self.layout.index_at(self.shown_time) if self.layout and show_captions else None
         if index is not None:
             bitmap=self.layout.bitmap(index);x,y=self.layout.placement(bitmap)
             displayed=bitmap.resize((max(1,round(bitmap.width*factor)),max(1,round(bitmap.height*factor))),Image.Resampling.LANCZOS)
@@ -540,10 +642,12 @@ class VideoPreviewDialog(tk.Toplevel):
         if self.audio_only and index is None:
             self.canvas.create_text(cw/2,ch/2,text="音声のみの録音です"+("\n字幕は下の「問題の字幕を直す」から修正できます。" if self.caption_error else
                 "\nこの位置には字幕がありません。再生すると音声が流れます。"),fill="#adb7cb",font=("Yu Gothic UI",12),justify="center",width=max(260,cw-60))
-        if self.bounds:self.canvas.create_rectangle(*self.bounds,outline="#8d85ff",width=2,dash=(5,3))
+        if self.bounds and self.panel != "clip":
+            self.canvas.create_rectangle(*self.bounds,outline="#8d85ff",width=2,dash=(5,3))
         self.transform=(factor,ox,oy)
 
     def drag_start(self,event):
+        if self.panel == "clip":return
         if self.bounds and self.bounds[0]-8<=event.x<=self.bounds[2]+8 and self.bounds[1]-8<=event.y<=self.bounds[3]+8:
             factor,ox,oy=self.transform
             cx=(self.bounds[0]+self.bounds[2])/2;cy=(self.bounds[1]+self.bounds[3])/2
@@ -585,6 +689,7 @@ class VideoPreviewDialog(tk.Toplevel):
                 try:self.after_cancel(timer)
                 except tk.TclError:pass
         self.timeline.close()
+        self.cutter.close()
         self.preparing.stop();self.release_worker()
         if getattr(self.app,"video_preview",None) is self:self.app.video_preview=None
         super().destroy()

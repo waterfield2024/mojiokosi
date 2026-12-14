@@ -27,12 +27,12 @@ class Playback:
         try:
             if audio:self.audio=WaveOutput()
             common=[str(tool_path('ffmpeg')),"-nostdin","-hide_banner","-loglevel","error","-ss",str(start),"-i",str(source)]
-            video=self.spawn(common+["-map","0:V:0","-an","-vf",NORMALIZE+
+            limit=["-t",str(max(.001,duration-start))] if duration else []
+            video=self.spawn(common+[*limit,"-map","0:V:0","-an","-vf",NORMALIZE+
                 ",scale=w='min(960,iw)':h='min(540,ih)':force_original_aspect_ratio=decrease,fps=20:start_time=0",
                 "-threads","2","-c:v","mjpeg","-q:v","5","-f","image2pipe","pipe:1"])
             self.thread(self.read_video,video)
             if audio:
-                limit=["-t",str(max(.001,duration-start))] if duration else []
                 filters="aresample=48000:async=1:first_pts=0"+( ",apad" if duration else "")
                 sound=self.spawn(common+["-map","0:a:0","-vn","-af",filters,*limit,
                     "-ac","2","-ar","48000","-f","s16le","pipe:1"])

@@ -78,7 +78,16 @@ def check_download(app, folder, errors):
             assert video.output == folder / "original (1).mp4" and source.read_bytes() == original
             v, a, _ = inspect_streams([*ffmpeg, "-i", str(video.output)])
             assert "360x640" in v and "aac" in a
-            video.close()
+            video.cut_button.invoke()
+            preview = app.video_preview
+            assert preview, errors
+            wait(lambda: preview.panel == "clip" or preview.media_failed)
+            assert not preview.media_failed and preview.source == video.output, preview.status.get()
+            assert preview.cutter.save_button.instate(["!disabled"])
+            preview.destroy()
+            app.mode.set("youtube")
+            app.change_mode()
+            app.source.set(base + "clip.mp4")
             audio = start("mp3")
             wait(lambda: not audio.job)
             assert audio.output == folder / "original.mp3"

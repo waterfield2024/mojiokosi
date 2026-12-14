@@ -43,6 +43,13 @@ class CaptionLayout:
             raise CaptionProblem(None, "この動画に表示できる字幕がありません。字幕の時刻と動画の長さを確認してください。")
         self.starts = [cue["start_cs"] for cue in self.cues]
 
+    def restrict_to(self, clip):
+        """Rebase already laid-out pages before rendering the selected part."""
+        self.cues = clip.crop(self.cues)
+        self.starts = [cue["start_cs"] for cue in self.cues]
+        self.duration = clip.seconds
+        self.cache.clear()
+
     def index_at(self, seconds):
         # An exact caption boundary such as 0.29 s can multiply to 28.999999999999996.
         time_cs = round(seconds * 100, 7)
