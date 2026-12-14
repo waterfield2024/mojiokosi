@@ -146,6 +146,8 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         self.entry.pack(side="left", fill="x", expand=True)
         self.browse_button = ttk.Button(row, text="ファイルを選ぶ", command=self.browse, state="disabled")
         self.browse_button.pack(side="left", padx=(8, 0))
+        self.open_video_button = ttk.Button(row, text="動画だけ開く", style="Soft.TButton", command=self.open_video)
+        self.open_video_button.pack(side="left", padx=(8, 0))
         settings = ttk.Frame(source_box)
         settings.pack(fill="x", pady=(9, 8))
         for column, label in enumerate(("言語", "認識モデル", "話者数", "話題・専門用語（任意）")):
@@ -351,10 +353,15 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
             clean.append({**s, "start": max(0, float(s["start"])), "end": float(s["end"]), "text": str(s["text"])})
         if self.history_window:self.history_window.stop_audio()
         self.persist_edits()
-        self.selected = None
         self.validate_saved_learning(clean, Path(path).parent)
-        self.segments = data["segments"] = clean
-        ensure_segment_ids(self.segments)
+        ensure_segment_ids(clean)
+        data["segments"] = clean
+        self.show_result_data(data, path)
+
+    def show_result_data(self, data, path, selected=0):
+        """Show already loaded rows, without writing the previous table back to disk."""
+        self.selected = None
+        self.segments = clean = data["segments"]
         self.replacement_undo = []
         self.speakers = normalize_names(clean, data.get("speakers"))
         self.result_data = data
@@ -371,7 +378,9 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         for button in self.export_buttons:
             button.configure(state="normal" if clean else "disabled")
         if clean:
-            self.table.selection_set("0")
+            item = str(min(selected, len(clean) - 1))
+            self.table.selection_set(item)
+            self.table.see(item)
             self.select()
         self.root.title(f"Whisper（話者対応） — {data.get('title', '文字起こし結果')}")
         self.update_video_controls()
@@ -380,7 +389,9 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
             self.context_window.refresh()
 
     def update_video_controls(self):
-        self.video_button.configure(state="normal" if self.segments and not self.proc else "disabled")
+        self.open_video_button.configure(state="disabled" if self.proc else "normal")
+        can_preview = self.segments or (self.result_data or {}).get("video_source")
+        self.video_button.configure(state="normal" if can_preview and not self.proc else "disabled")
         self.play_button.configure(state="normal" if self.video_path and self.video_path.is_file() else "disabled")
         self.update_speaker_controls()
         self.update_correction_controls()

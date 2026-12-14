@@ -21,11 +21,14 @@ from whisper_local.subtitles.caption_timeline_ui import CaptionTimeline
 
 
 class VideoPreviewDialog(tk.Toplevel):
-    def __init__(self, app, result, folder, *, playback_path=None, selected_source=None):
+    def __init__(self, app, result, folder, *, playback_path=None, selected_source=None, standalone=False):
         super().__init__(app.root)
         self.withdraw()
         self.playback_path = playback_path
         self.selected_source = selected_source
+        self.standalone = standalone
+        self.original_segment_ids = tuple(row.get("segment_id") for row in result["segments"])
+        self.original_speakers = tuple(result.get("speakers", {}))
         self.app, self.result, self.folder = app, deepcopy(result), Path(folder)
         self.closed = False; self.proc = None; self.owner = None; self.temp = None
         self.poll_id = self.seek_id = self.size_id = None
@@ -50,6 +53,8 @@ class VideoPreviewDialog(tk.Toplevel):
         self.caption_notice = tk.StringVar()
         self.status = tk.StringVar(value="録音した音声と黒背景を準備中…" if audio_only else "元動画を準備中… YouTubeは必要に応じて取得します。")
         self.title("音声と字幕のプレビュー・MP4保存（黒背景）" if audio_only else "字幕のプレビュー・MP4保存")
+        if standalone:
+            self.title(f"動画のプレビュー・字幕編集 — {result['title']}")
         self.transient(app.root)
         self.geometry(f"{min(1180,self.winfo_screenwidth()-80)}x{min(840,self.winfo_screenheight()-100)}")
         self.minsize(820, 620)
@@ -57,6 +62,8 @@ class VideoPreviewDialog(tk.Toplevel):
         outer.columnconfigure(0, weight=1); outer.rowconfigure(2, weight=1)
         self.source_hint = ttk.Label(outer, text=("録音のみのため背景は黒です。　" if audio_only else "") +
             "一覧や字幕バーで発言を選択。映像の字幕はダブルクリックで編集、ドラッグで位置を調整できます。", wraplength=980)
+        if standalone:
+            self.source_hint.configure(text="動画だけを開きました。再生位置を選んで「字幕を追加」で文章を入力できます。")
         self.source_hint.grid(row=1,column=0,sticky="ew",pady=(0,8))
         self.source_hint.bind("<Configure>",lambda e:self.source_hint.configure(wraplength=max(300,e.width)))
         self.style_panel = ttk.Frame(outer);self.style_panel.grid(row=5,column=0,sticky="ew",pady=6)
@@ -207,6 +214,9 @@ class VideoPreviewDialog(tk.Toplevel):
         state = "normal" if ready and not self.media_failed and not self.playback_path else "disabled"
         for button in (self.save_button, self.edits_button):
             button.configure(state=state)
+        if self.standalone and not self.result["segments"]:
+            self.edits_button.configure(state="disabled")
+        self.timeline.update_actions()
 
     def finish_preparing(self):
         self.preparing.stop();self.preparing.pack_forget()
@@ -299,6 +309,13 @@ class VideoPreviewDialog(tk.Toplevel):
                 event=self.events.get_nowait();kind=event.get("kind")
                 if kind=="prepared":
                     self.source=Path(event["source"]);self.width=event["width"];self.height=event["height"];self.duration=event["duration"]
+                    if self.standalone:
+                        self.app.mode.set(self.result["mode"])
+                        self.app.change_mode()
+                        self.app.source.set(self.result["source"])
+                        if event.get("title"):
+                            self.result["title"] = event["title"]
+                            self.title(f"動画のプレビュー・字幕編集 — {event['title']}")
                     self.has_audio=event.get("audio",False)
                     self.maximum=max(.01,(self.duration or max((float(c["end"]) for c in self.result["segments"]), default=0.))-.04)
                     self.seek_scale.configure(to=self.maximum,state="normal")
@@ -416,7 +433,7 @@ class VideoPreviewDialog(tk.Toplevel):
         if self.frame is not None and not self.busy and abs(self.shown_time-self.target_time)<.001:
             self.enable_save(self.layout)
         elif self.frame is None and not self.busy and hasattr(self,"maximum"):
-            first=self.layout.cues[0] if self.layout else None
+            first=self.layout.cues[0] if self.layout and self.layout.cues else None
             self.seek_to((first["start_cs"]+first["end_cs"])/200 if first else 0)
         self.draw()
         return self.layout is not None
@@ -468,6 +485,7 @@ class VideoPreviewDialog(tk.Toplevel):
     def step(self, delta):
         if self.source is None:return
         if not self.timing.apply_pending():return
+        if self.layout and not self.layout.cues:return
         if not self.layout:
             if not self.timing.indices:return
             current=self.timing.indices.index(self.timing.index) if self.timing.index in self.timing.indices else 0
@@ -538,7 +556,7 @@ class VideoPreviewDialog(tk.Toplevel):
 
     def request_close(self):
         editor = self.timing
-        if editor.history or (editor.loaded is not None and editor.form() != editor.loaded):
+        if editor.history or editor.dirty():
             if not messagebox.askyesno("字幕の編集", "保存していない字幕の変更を破棄して閉じますか？",
                                       parent=self, default="no"):
                 return

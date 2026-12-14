@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 from whisper_local.ui.app_jobs import JobControls, completion_status, should_review
 from whisper_local.corrections.manual_corrections import prepare_edit, learn_edit
 from whisper_local.live.realtime_events import LiveEventHandlers
-from whisper_local.video.video_source_ui import choose_mp4_output, preview_source
+from whisper_local.video.video_source_ui import choose_mp4_output, preview_source, standalone_source
 
 
 class JobTests(unittest.TestCase):
@@ -64,6 +64,44 @@ class JobTests(unittest.TestCase):
             self.assertIsNone(choose_mp4_output(preview))
             with self.assertRaisesRegex(ValueError, '元動画'):
                 choose_mp4_output(preview)
+
+    def test_open_selected_video_or_pick_file_without_transcribing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            video = Path(temp) / '映像.MP4'
+            video.touch()
+            with patch('tkinter.filedialog.askopenfilename', side_effect=[str(video), '']) as choose:
+                data, selected = standalone_source(None, 'file', str(video))
+                choose.assert_not_called()
+                self.assertEqual(data['segments'], [])
+                self.assertEqual(selected, str(video.resolve()))
+                self.assertEqual(standalone_source(None, 'youtube', ''), (data, selected))
+                self.assertIsNone(standalone_source(None, 'file', ''))
+            with self.assertRaises(ValueError):
+                standalone_source(None, 'file', str(video.with_suffix('.wav')))
+            with self.assertRaises(ValueError):
+                standalone_source(None, 'youtube', 'https://example.com/watch?v=abcdefghijk')
+
+    def test_manual_youtube_projects_reuse_download_without_sharing_edits(self):
+        from whisper_local.video.video import get_source
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            def download(url, cache, video):
+                self.assertEqual(url, 'https://www.youtube.com/watch?v=abcdefghijk')
+                self.assertTrue(video)
+                media = cache / 'source.mp4'
+                media.write_bytes(b'video')
+                return media, 'テスト映像'
+            with patch('whisper_local.core.engine.RESULTS', root), \
+                    patch('whisper_local.video.video.get_youtube_media', side_effect=download) as fetch:
+                first, selected = standalone_source(None, 'youtube', 'https://youtu.be/abcdefghijk?t=10')
+                self.assertIsNone(selected)
+                media = get_source(first, root / 'first')
+                first['segments'].append({'text': '先の字幕'})
+                second, _ = standalone_source(None, 'youtube', 'https://youtube.com/shorts/abcdefghijk')
+                self.assertEqual(get_source(second, root / 'second'), media)
+                self.assertEqual(second['title'], 'テスト映像')
+                self.assertEqual(second['segments'], [])
+                fetch.assert_called_once()
 
 
 class LiveEditsTests(unittest.TestCase):

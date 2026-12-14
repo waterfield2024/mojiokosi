@@ -65,10 +65,28 @@ def check_timeline(app, folder, errors):
         editor = dialog.timing
         assert dialog.panel == 'edit' and editor.listing.winfo_ismapped()
         assert editor.listing.selection() == ('0',) and editor.name.get() == '田中'
+        line.delete_button.invoke()
+        assert editor.listing.get_children() == ('0',)
+        assert editor.name.get() == '佐藤' and dialog.layout.index_at(.9) is None
+        assert len(app.segments) == 2
+        line.delete_button.invoke()
+        assert not editor.listing.get_children() and not line.track.clips and not dialog.layout.cues
+        assert editor.index is None and dialog.edits_button.instate(['!disabled'])
+        line.undo_button.invoke()
+        ready()
+        assert editor.name.get() == '佐藤'
+        line.redo_button.invoke()
+        ready()
+        assert not dialog.result['segments']
+        for _ in range(2):
+            line.undo_button.invoke()
+            ready()
+        assert len(dialog.result['segments']) == 2 and not editor.history
         editor.name.set('田中さん')
         assert editor.apply_button.instate(['!disabled']) and line.undo_button.instate(['!disabled'])
         editor.apply_button.invoke()
         assert dialog.layout.cues[0]['lines'][0] == '田中さん'
+        assert line.redo_button.instate(['disabled'])
         line.undo_button.invoke()
         ready()
         assert editor.name.get() == '田中' and editor.apply_button.instate(['disabled'])
@@ -181,3 +199,39 @@ def check_timeline(app, folder, errors):
     assert not visible(.8) and not visible(1.12) and visible(1.28) and visible(2.12)
     assert not visible(2.32) and visible(3.4)
     print('Caption preview: timing, undo, seek, waveform, transcript, speakers and rendered frames OK')
+
+    # A standalone video begins with a clean timeline and never borrows the
+    # transcription shown in the main window. Save to a separate application record.
+    previous = app.result_path
+    app.mode.set('file')
+    app.change_mode()
+    app.source.set(str(source))
+    with patch('tkinter.messagebox.showerror', side_effect=lambda *a, **kw: errors.append(a)), \
+            patch.object(app, 'launch_worker') as launch, \
+            patch('whisper_local.video.video_source_ui.RESULTS', folder / 'manual'):
+        app.open_video_button.invoke()
+        dialog = app.video_preview
+        assert dialog and dialog.standalone, errors
+        line = dialog.timeline
+        ready()
+        assert not line.track.clips and not dialog.layout.cues and not dialog.folder.exists()
+        assert app.result_path == previous and len(app.segments) == 2
+        dialog.seek_to(1.)
+        ready()
+        with patch('tkinter.simpledialog.askstring', return_value='手入力の字幕です。'):
+            line.add_button.invoke()
+        ready()
+        assert dialog.layout.cues[0]['lines'] == ['手入力の字幕です。']
+        assert line.track.clips[0].start == 100 and line.track.clips[0].end == 400
+        line.undo_button.invoke()
+        ready()
+        assert not dialog.result['segments'] and dialog.edits_button.instate(['disabled'])
+        line.redo_button.invoke()
+        ready()
+        dialog.edits_button.invoke()
+        launch.assert_not_called()
+        assert not errors and app.video_preview is None, errors
+        assert app.result_path != previous and previous.exists()
+        assert len(app.segments) == 1 and app.segments[0]['text'] == '手入力の字幕です。'
+        assert app.table.get_children() == ('0',)
+    print('Standalone video import, add/delete, undo/redo and independent save OK')

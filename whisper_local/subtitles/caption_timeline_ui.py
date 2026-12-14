@@ -30,17 +30,46 @@ class CaptionTimeline(RangeWaveform):
         self.readout = tk.StringVar(self)
         header = ttk.Frame(self)
         header.pack(before=self.canvas, fill='x', pady=(0, 3))
-        ttk.Label(header, text='字幕タイムライン', style='Step.TLabel').pack(side='left')
-        self.undo_button = ttk.Button(header, text='変更を戻す', command=self.undo, state='disabled')
-        ttk.Button(header, text='全体', width=5, command=lambda: self.set_view(0, self.duration or 1)).pack(side='right')
-        ttk.Button(header, text='＋ 拡大', width=6, command=lambda: self.zoom(.5)).pack(side='right', padx=4)
-        ttk.Button(header, text='− 縮小', width=6, command=lambda: self.zoom(2)).pack(side='right')
-        self.undo_button.pack(side='right', padx=(4, 12))
-        ttk.Label(header, textvariable=self.readout).pack(side='left', fill='x', expand=True, padx=12)
+        heading = ttk.Label(header, text='字幕タイムライン', style='Step.TLabel')
+        heading.pack(side='left')
+        self.add_button = ttk.Button(header, text='字幕を追加', width=0, command=self.editor.add, state='disabled')
+        self.delete_button = ttk.Button(header, text='字幕を削除', width=0, command=self.editor.delete, state='disabled')
+        self.undo_button = ttk.Button(header, text='元に戻す', width=0, command=self.undo, state='disabled')
+        self.redo_button = ttk.Button(header, text='やり直す', width=0, command=self.redo, state='disabled')
+        for button, gap in ((self.add_button, 10), (self.delete_button, 4), (self.undo_button, 10), (self.redo_button, 4)):
+            button.pack(side='left', padx=(gap, 0))
+        ttk.Button(header, text='全体', width=0, command=lambda: self.set_view(0, self.duration or 1)).pack(side='right')
+        zoom_in = ttk.Button(header, text='＋ 拡大', width=0, command=lambda: self.zoom(.5))
+        zoom_out = ttk.Button(header, text='− 縮小', width=0, command=lambda: self.zoom(2))
+        zoom_in.pack(side='right', padx=4)
+        zoom_out.pack(side='right')
+        detail = ttk.Label(header, textvariable=self.readout, width=1)
+        detail.pack(side='left', fill='x', expand=True, padx=8)
+
+        # Use actual button widths so large Windows fonts and macOS both fit.
+        full_width = sum(widget.winfo_reqwidth() for widget in header.winfo_children()) + 52
+        small_width = full_width - heading.winfo_reqwidth() * 2 // 3
+
+        def fit_header(event):
+            compact = event.width < small_width
+            heading.configure(text='字幕' if event.width < full_width else '字幕タイムライン')
+            zoom_in.configure(text='＋' if compact else '＋ 拡大')
+            zoom_out.configure(text='−' if compact else '− 縮小')
+            if event.width < full_width + 140:
+                detail.pack_forget()
+            elif not detail.winfo_manager():
+                detail.pack(side='left', fill='x', expand=True, padx=8)
+        header.bind('<Configure>', fit_header)
         self.scrollbar = ttk.Scrollbar(self, orient='horizontal', command=self.scroll)
-        self.canvas.bind('<Control-z>', self.undo)
-        if self.tk.call('tk', 'windowingsystem') == 'aqua':
-            self.canvas.bind('<Command-z>', self.undo)
+        for widget in (self.canvas, self.editor.listing):
+            widget.bind('<Control-z>', self.undo)
+            widget.bind('<Control-y>', self.redo)
+            widget.bind('<Control-Shift-Z>', self.redo)
+            widget.bind('<Delete>', self.editor.delete)
+            if self.tk.call('tk', 'windowingsystem') == 'aqua':
+                widget.bind('<Command-z>', self.undo)
+                widget.bind('<Command-Shift-Z>', self.redo)
+                widget.bind('<BackSpace>', self.editor.delete)
         self._whisper_refresh_tags = self.draw
 
     def prepare(self):
@@ -61,11 +90,20 @@ class CaptionTimeline(RangeWaveform):
         if self.snapshot is not self.dialog.result:
             self.track = CaptionTrack(self.dialog.result, self.duration)
             self.snapshot = self.dialog.result
-        self.undo_button.configure(state='normal' if self.editor.history else 'disabled')
+        self.update_actions()
         height = self.RULER + len(self.track.lanes) * self.LANE + (32 if self.source else 4)
         self.canvas.configure(height=height)
         self.grid()
         self.draw()
+
+    def update_actions(self):
+        ready = self.enabled and self.dialog.frame is not None and not self.dialog.media_failed
+        positioned = ready and not self.dialog.busy and not self.dialog.seek_id
+        self.add_button.configure(state='normal' if positioned else 'disabled')
+        self.delete_button.configure(state='normal' if ready and self.editor.index is not None else 'disabled')
+        dirty = self.editor.dirty()
+        self.undo_button.configure(state='normal' if ready and (dirty or self.editor.history) else 'disabled')
+        self.redo_button.configure(state='normal' if ready and self.editor.future and not dirty else 'disabled')
 
     def zoom(self, factor):
         if not self.enabled or self.drag:
@@ -174,7 +212,7 @@ class CaptionTimeline(RangeWaveform):
             start, end = selected.start/100, selected.end/100
             self.readout.set(f'字幕 {selected.index+1}　{clock_label(start)} 〜 {clock_label(end)} （{end-start:.2f}秒）')
         else:
-            self.readout.set('字幕バーを選んでください')
+            self.readout.set('字幕バーを選んでください' if self.track.clips else '字幕なし')
         if self.source:
             top = self.RULER + self.LANE * len(self.track.lanes) + 2
             if selected and start < b and end > a:
@@ -299,14 +337,15 @@ class CaptionTimeline(RangeWaveform):
         return 'break'
 
     def undo(self, event=None):
+        return self.restore(False)
+
+    def redo(self, event=None):
+        return self.restore(True)
+
+    def restore(self, redo):
         if self.drag:
             return self.cancel_drag()
-        if self.editor.index is not None and self.editor.loaded != self.editor.form():
-            self.editor.load(self.editor.index)
-            self.editor.feedback.set('入力中の変更を戻しました。')
-            return 'break'
-        if self.editor.history:
-            self.editor.undo()
+        if self.enabled and self.editor.restore(redo):
             if not self.dialog.want_playing and self.editor.index in self.track.clips:
                 clip = self.track.clips[self.editor.index]
                 self.seek((clip.start+clip.end)/200)

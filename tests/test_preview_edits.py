@@ -102,6 +102,34 @@ class PreviewEditsTests(unittest.TestCase):
         self.assertEqual(saved['speaker_memory_links'], {row['speaker']: 'person-1'})
         self.assertNotIn(TARGET, saved['segments'][0])
 
+    def test_delete_and_insert_commit_by_id_and_leave_original_untouched(self):
+        from whisper_local.subtitles.caption_draft import insert_caption, remove_caption
+        for i, row in enumerate(self.app.segments):
+            row.update(start=i * 2, end=i * 2 + 1)
+        self.app.result_data.update(mode='realtime', live_text_edits={'1': {'text': '削除対象'}})
+        before = deepcopy(self.app.result_data)
+        self.preview.original_segment_ids = ('0', '1', '2')
+        self.preview.timing = SimpleNamespace(index=1)
+        draft = remove_caption(before, 1, 6)
+        self.preview.result, _ = insert_caption(draft, 1.25, 3, '追加分', 6)
+        save_preview_edits(self.app, self.preview, {})
+        saved = json.loads((self.folder / 'edited.json').read_text('utf8'))
+        self.assertEqual(saved['segments'][0], before['segments'][0])
+        self.assertEqual(saved['segments'][1]['text'], '追加分')
+        self.assertEqual(saved['segments'][2], before['segments'][2])
+        self.assertEqual(saved['live_text_edits'], {})
+        self.assertEqual(self.app.result_data, before)
+        self.app.show_result_data.assert_called_once()
+        self.app.learn_corrected_speaker.assert_not_called()
+
+    def test_changed_original_rejected_even_when_draft_deletes_all_rows(self):
+        self.preview.original_segment_ids = ('0', '1', '2')
+        self.preview.result['segments'].clear()
+        self.app.segments.pop()
+        with self.assertRaisesRegex(ValueError, '一覧が変わりました'):
+            save_preview_edits(self.app, self.preview, {})
+        self.assertFalse((self.folder / 'edited.json').exists())
+
     @patch('whisper_local.video.preview_edits.learn_edit', return_value=1)
     def test_failed_save_leaves_text_and_memory_untouched_then_retry_updates_realtime(self, learn):
         self.app.result_data['mode'] = 'realtime'

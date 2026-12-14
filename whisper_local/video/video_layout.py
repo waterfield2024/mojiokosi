@@ -38,7 +38,7 @@ class CaptionLayout:
         else:
             self.cues, self.size, _, _ = make_cues(
                 result["segments"], width, height, duration, result.get("speakers"), self.settings["font_scale"])
-        if not self.cues:
+        if not self.cues and any(row["text"].strip() for row in result["segments"]):
             from whisper_local.subtitles.caption_timing import CaptionProblem
             raise CaptionProblem(None, "この動画に表示できる字幕がありません。字幕の時刻と動画の長さを確認してください。")
         self.starts = [cue["start_cs"] for cue in self.cues]

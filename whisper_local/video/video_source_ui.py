@@ -1,12 +1,18 @@
 """Choose a video or audio source, open previews and confirm MP4 exports."""
 from copy import deepcopy
+from datetime import datetime
 import time
+import uuid
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
 from whisper_local.core.audio_video import saved_audio
-from whisper_local.core.engine import youtube_url
+from whisper_local.core.engine import RESULTS, youtube_url
+from whisper_local.core.result_media import AUDIO_EXTENSIONS, MEDIA_EXTENSIONS
+
+VIDEO_TYPES = [("動画", " ".join("*" + ext for ext in sorted(MEDIA_EXTENSIONS - AUDIO_EXTENSIONS))),
+               ("すべてのファイル", "*.*")]
 
 
 class VideoSourceDialog(tk.Toplevel):
@@ -60,7 +66,7 @@ class VideoSourceDialog(tk.Toplevel):
     def use_video(self):
         source = filedialog.askopenfilename(parent=self,
             title="字幕を付ける元動画を開く（保存先はプレビュー後に指定）",
-            filetypes=[("動画", "*.mp4 *.mov *.mkv *.webm *.avi *.m4v *.mts *.wmv"), ("すべて", "*.*")])
+            filetypes=VIDEO_TYPES)
         if source:
             self.choice = {"video_export_mode": "source_video", "video_source": str(Path(source).resolve())}
             self.destroy()
@@ -74,7 +80,7 @@ def choose_video_source(parent, result, folder):
 
 def preview_source(parent, result, folder, selected):
     """Only trust an external local path if the user selected it for this operation."""
-    from whisper_local.core.result_media import AUDIO_EXTENSIONS, MEDIA_EXTENSIONS, result_file
+    from whisper_local.core.result_media import result_file
     from whisper_local.capture.screen_capture import recorded_video
 
     data = dict(result)
@@ -109,8 +115,16 @@ def preview_source(parent, result, folder, selected):
 
 def choose_mp4_output(preview):
     folder = preview.folder
+    if getattr(preview, "standalone", False):
+        if preview.result.get("mode") == "youtube":
+            downloads = Path.home() / "Downloads"
+            folder = downloads if downloads.is_dir() else Path.home()
+        else:
+            folder = preview.source.parent
     audio_only = preview.result.get("video_export_mode") == "audio_subtitles"
     stem = "音声と字幕_黒背景" if audio_only else "字幕付き"
+    if not any(row["text"].strip() for row in preview.result.get("segments", [])):
+        stem = "字幕なし"
     suggested = stem + ".mp4"
     if (folder / suggested).exists():
         suggested = stem + time.strftime("_%Y%m%d_%H%M%S.mp4")
@@ -127,6 +141,28 @@ def choose_mp4_output(preview):
     return output
 
 
+def standalone_source(parent, mode, value):
+    """Use the user's current selection, or choose a local video when the field is empty."""
+    value = value.strip().strip('"')
+    selected = None
+    if mode == "youtube" and value:
+        source = youtube_url(value)
+        title = "YouTube " + source.rsplit("=", 1)[-1]
+    else:
+        name = value or filedialog.askopenfilename(parent=parent, title="文字起こしせずに動画を開く",
+                                                    filetypes=VIDEO_TYPES)
+        if not name:
+            return None
+        path = Path(name)
+        if path.suffix.lower() not in MEDIA_EXTENSIONS - AUDIO_EXTENSIONS or not path.is_file():
+            raise ValueError("「ファイルを選ぶ」でMP4、MOV、MKVなどの動画を選んでください。")
+        source = selected = str(path.resolve(strict=True))
+        mode, title = "file", path.stem
+    data = dict(mode=mode, title=title, source=source, video_source=source, manual_subtitles=True,
+                video_export_mode="source_video", segments=[], speakers={})
+    return data, selected
+
+
 class VideoControls:
     def _focus_video_preview(self):
         if self.video_preview is None or not self.video_preview.winfo_exists():
@@ -134,15 +170,27 @@ class VideoControls:
         self.video_preview.lift()
         return True
 
+    def open_video(self):
+        """Start an independent preview. A results folder is created only on save."""
+        if self.proc or self._focus_video_preview():
+            return
+        try:
+            from whisper_local.video.video_preview_ui import VideoPreviewDialog
+            choice = standalone_source(self.root, self.mode.get(), self.source.get())
+            if not choice:
+                return
+            data, selected = choice
+            folder = RESULTS / f"{datetime.now():%Y%m%d_%H%M%S}_手動字幕_{uuid.uuid4().hex[:8]}"
+            self.video_preview = VideoPreviewDialog(self, data, folder, selected_source=selected, standalone=True)
+        except Exception as exc:
+            messagebox.showerror("動画を開けません", str(exc), parent=self.root)
+
     def export_video(self):
-        if self.proc or not self.segments or self.result_data is None:
+        if self.proc or self.result_data is None:
             return
         if self._focus_video_preview():
             return
         self.commit()
-        if not any(s["text"].strip() for s in self.segments):
-            messagebox.showerror("字幕がありません", "表示する字幕を入力してください。")
-            return
         try:
             from whisper_local.video.video_preview_ui import VideoPreviewDialog
             folder = self.result_path.parent
@@ -168,9 +216,13 @@ class VideoControls:
         output = choose_mp4_output(preview)
         if output is None:
             return
-        self.commit_video_preview(preview, layout)
+        if preview.standalone and not preview.result['segments']:
+            result = preview.result
+        else:
+            self.commit_video_preview(preview, layout)
+            result = self.result_data
         self.launch_worker({
-            'operation': 'video', 'result': deepcopy(self.result_data), 'caption_layout': layout,
+            'operation': 'video', 'result': deepcopy(result), 'caption_layout': layout,
             'caption_direction': layout['direction'], 'caption_position': layout['position'],
             'prepared_video': str(preview.source), 'result_folder': str(preview.folder), 'output': str(output),
         })

@@ -27,7 +27,8 @@ def main():
         source = get_source(request["result"], request["folder"], selected_source=request.get("selected_source"))
     width, height, duration = inspect_video(source)
     audio = has_audio(source)
-    emit("prepared", source=str(source), width=width, height=height, duration=duration, audio=audio)
+    emit("prepared", source=str(source), width=width, height=height, duration=duration, audio=audio,
+         title=request["result"].get("title"))
     commands=queue.Queue();player=None
     def read_commands():
         try:

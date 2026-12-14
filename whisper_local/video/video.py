@@ -230,21 +230,29 @@ def get_source(result, folder, *, selected_source=None):
             raise FileNotFoundError("元動画が見つかりません。「字幕付きMP4を保存」から元動画を選び直してください。")
         return path
     video_id = url.rsplit("=", 1)[-1]
-    cache = Path(folder) / ".video" / video_id
+    # Independent previews create a fresh record on save. Keep one cached
+    # download per YouTube ID so repeated imports can share it.
+    from whisper_local.core.engine import RESULTS
+    cache = (RESULTS if result.get("manual_subtitles") else Path(folder)) / ".video" / video_id
     cache.mkdir(parents=True, exist_ok=True)
     manifest = cache / "video.json"
     if manifest.is_file():
         try:
-            name = json.loads(manifest.read_text("utf-8"))["filename"]
+            metadata = json.loads(manifest.read_text("utf-8"))
+            name = metadata["filename"]
             from whisper_local.core.result_media import MEDIA_EXTENSIONS, result_file
             candidate = result_file(cache, name, MEDIA_EXTENSIONS)
             if candidate and candidate.parent == cache.absolute():
+                if result.get("manual_subtitles") and isinstance(metadata.get("title"), str):
+                    result["title"] = metadata["title"]
                 emit("status", text="取得済みの元動画を使用します…")
                 return candidate
         except (ValueError, KeyError, OSError):
             pass
-    media, _ = get_youtube_media(url, cache, video=True)
-    manifest.write_text(json.dumps({"filename": media.name}, ensure_ascii=False), encoding="utf-8")
+    media, title = get_youtube_media(url, cache, video=True)
+    if result.get("manual_subtitles"):
+        result["title"] = title
+    manifest.write_text(json.dumps({"filename": media.name, "title": title}, ensure_ascii=False), encoding="utf-8")
     return media
 
 
@@ -267,7 +275,10 @@ def run_render_job(request, job):
     position = request.get("caption_position", "right")
     if position not in {"left", "right"}:
         raise ValueError("字幕の位置が正しくありません。")
-    if request.get("caption_layout") is not None:
+    if request.get("caption_layout") is not None and not any(s["text"].strip() for s in result["segments"]):
+        cues = []
+        filters = ["-map", "0:V:0", "-map", "0:a:0?", "-vf", NORMALIZE]
+    elif request.get("caption_layout") is not None:
         from whisper_local.video.video_layout import CaptionLayout
         layout = CaptionLayout(result, width, height, duration, request["caption_layout"])
         emit("status", text="プレビューで調整した字幕を準備中…")
@@ -298,7 +309,8 @@ def run_render_job(request, job):
         "-map_metadata", "-1", "-map_chapters", "-1", "-sn", "-dn",
         "-progress", "pipe:1", str(temporary),
     ]
-    emit("status", text=f"字幕付きMP4を書き出し中… {width} × {height} / {len(cues)}字幕")
+    description = "字幕付きMP4" if cues else "字幕なしのMP4"
+    emit("status", text=f"{description}を書き出し中… {width} × {height} / {len(cues)}字幕")
     try:
         with (job / "ffmpeg.log").open("w", encoding="utf-8") as log:
             process = subprocess.Popen(command, cwd=job, stdout=subprocess.PIPE, stderr=log,
@@ -313,9 +325,9 @@ def run_render_job(request, job):
                             continue
                         if duration and duration > 0:
                             percent = min(99, round(100 * seconds / duration))
-                            emit("status", text=f"字幕付きMP4を書き出し中… {percent}%")
+                            emit("status", text=f"{description}を書き出し中… {percent}%")
                         else:
-                            emit("status", text=f"字幕付きMP4を書き出し中… {int(seconds)}秒まで処理")
+                            emit("status", text=f"{description}を書き出し中… {int(seconds)}秒まで処理")
                 code = process.wait()
             finally:
                 process.stdout.close()

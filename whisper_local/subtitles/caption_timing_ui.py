@@ -1,10 +1,10 @@
 """Edit a selected utterance without interrupting playback or changing the original."""
-from copy import deepcopy
 import tkinter as tk
-from tkinter import ttk
+from tkinter import simpledialog, ttk
 
 from whisper_local.core.engine import timestamp
 from whisper_local.speakers.speakers import speaker_name, UNKNOWN
+from whisper_local.subtitles.caption_draft import caption_slot, draft_copy, insert_caption, remove_caption
 from whisper_local.subtitles.caption_timing import timed_segments, validate_change, CaptionProblem
 from whisper_local.ui.ui_theme import FONT, style_text
 from whisper_local.video.preview_speakers import TARGET, NEW_SPEAKER, edit_speaker, speaker_choices
@@ -17,6 +17,7 @@ class CaptionTimingEditor(ttk.Frame):
         self.dialog = dialog
         self.index = None
         self.history = []
+        self.future = []
         self.loaded = None
         self.start = tk.StringVar()
         self.end = tk.StringVar()
@@ -25,8 +26,7 @@ class CaptionTimingEditor(ttk.Frame):
         self.choices = []
         self.profiles = {}
         self.feedback = tk.StringVar(value="字幕を準備しています…")
-        self.indices = [i for i, row in enumerate(dialog.result["segments"])
-                        if str(row["text"]).strip() or row.get("text_manual")]
+        self.indices = []
         self.snapshot = None
         self.list_values = {}
         self.columnconfigure(0, weight=1)
@@ -113,7 +113,7 @@ class CaptionTimingEditor(ttk.Frame):
             self.entries.append(entry)
             entry.bind("<Return>", self.apply_shortcut)
             ttk.Button(controls, text="今を開始に" if edge == "start" else "今を終了に", width=0,
-                       command=lambda which=edge: self.capture(which)).pack(side="left", padx=(0, 10))
+                       command=lambda which=edge: self.capture(which)).pack(side="left", padx=(0, 6))
         ttk.Button(controls, text="時刻を反映", width=0, command=self.apply_pending).pack(side="left")
         return controls
 
@@ -125,12 +125,14 @@ class CaptionTimingEditor(ttk.Frame):
             self.text.edit_modified(False)
             self.modified()
 
+    def dirty(self):
+        return self.loaded is not None and self.form() != self.loaded
+
     def modified(self, *_):
         if self.loaded is None:
             return
-        dirty = self.form() != self.loaded
-        self.apply_button.configure(state="normal" if dirty else "disabled")
-        self.dialog.timeline.undo_button.configure(state="normal" if dirty or self.history else "disabled")
+        self.apply_button.configure(state="normal" if self.dirty() else "disabled")
+        self.dialog.timeline.update_actions()
 
     def refresh_profiles(self):
         try:
@@ -138,7 +140,7 @@ class CaptionTimingEditor(ttk.Frame):
         except (OSError, ValueError) as exc:
             self.profiles = {}
             self.feedback.set(f"登録済みの話者を読み込めません：{exc}")
-        choices = speaker_choices(self.dialog.result, self.profiles, self.dialog.app.speakers)
+        choices = speaker_choices(self.dialog.result, self.profiles, self.dialog.original_speakers)
         if self.speaker not in choices:
             choices[self.speaker] = "選択中の話者（要確認）"
         self.choices = list(choices)
@@ -198,6 +200,11 @@ class CaptionTimingEditor(ttk.Frame):
         result = self.dialog.result
         if self.snapshot is result:
             return
+        indices = [i for i, row in enumerate(result["segments"]) if str(row["text"]).strip() or row.get("text_manual")]
+        if indices != self.indices:
+            self.listing.delete(*self.listing.get_children())
+            self.list_values.clear()
+            self.indices = indices
         timings = {row["_caption_index"]: row["start"]
                    for row in timed_segments(result["segments"], self.dialog.duration)}
         names = result.get("speakers")
@@ -226,8 +233,26 @@ class CaptionTimingEditor(ttk.Frame):
 
     def load(self, index):
         self.loaded = None
-        self.index = index
         self.refresh_list()
+        if not self.indices:
+            self.index = None
+            self.start.set("")
+            self.end.set("")
+            self.name.set("")
+            self.registered.set("")
+            self.scope.configure(text="話者名")
+            self.text_label.configure(text="文字起こし")
+            self.text.configure(state="normal")
+            self.text.delete("1.0", "end")
+            for widget in (self.registered, self.name_entry, self.text, self.current_button,
+                           self.apply_button, *self.entries):
+                widget.configure(state="disabled")
+            self.feedback.set("再生位置を選び「字幕を追加」を押してください。")
+            self.dialog.timeline.refresh()
+            return
+        if index not in self.indices:
+            index = next((i for i in self.indices if i >= (index or 0)), self.indices[-1])
+        self.index = index
         self.highlight()
         start, end = self.interval(index)
         self.start.set(f"{start:.2f}")
@@ -291,11 +316,11 @@ class CaptionTimingEditor(ttk.Frame):
         return True
 
     def ensure_selection(self):
-        if self.index is not None or self.dialog.source is None or not self.indices:return
-        if self.dialog.layout:
+        if self.index is not None or self.dialog.source is None or self.snapshot is self.dialog.result:return
+        if self.dialog.layout and self.dialog.layout.cues:
             cue = self.dialog.layout.index_at(self.dialog.shown_time)
             index = self.dialog.layout.cues[cue if cue is not None else 0]["segment_index"]
-        else:index = self.dialog.problem_index if self.dialog.problem_index in self.indices else self.indices[0]
+        else:index = self.dialog.problem_index
         self.load(index)
 
     def capture(self, edge):
@@ -304,62 +329,131 @@ class CaptionTimingEditor(ttk.Frame):
             self.feedback.set("映像の準備が終わってから時刻を設定してください。")
             return
         self.ensure_selection()
+        if self.index is None:
+            self.feedback.set("「字幕を追加」で字幕を作成してください。")
+            return
         (self.start if edge=="start" else self.end).set(f"{dialog.shown_time:.2f}")
         self.apply_pending()
 
     def apply_pending(self):
-        if self.index is None:return True
-        if self.loaded == self.form():return True
+        if not self.dirty():
+            return True
         dialog = self.dialog
         if dialog.source is None:
             self.feedback.set("元動画の準備が終わってから反映してください。")
             return False
         try:
-            candidate = deepcopy(dialog.result)
+            candidate = draft_copy(dialog.result, self.index)
             row = candidate["segments"][self.index]
-            old = (deepcopy(row),deepcopy(candidate.get("speakers",{})),deepcopy(candidate.get("speaker_name_edits")),
-                   deepcopy(candidate.get("speaker_memory_links")))
             if self.loaded[3:] != (self.name.get(), self.speaker):
                 profiles = dialog.app.speaker_memory.load() if self.speaker[0] == "registered" else {}
                 edit_speaker(candidate, self.index, self.speaker, self.name.get(), profiles)
-            if self.loaded[:2] != (self.start.get(),self.end.get()):
-                row["caption_timing"] = validate_change(candidate["segments"],self.index,self.start.get(),self.end.get(),dialog.duration)
-            text = self.text.get("1.0","end-1c").strip()
+            if self.loaded[:2] != (self.start.get(), self.end.get()):
+                row["caption_timing"] = validate_change(candidate["segments"], self.index, self.start.get(),
+                                                        self.end.get(), dialog.duration)
+            text = self.text.get("1.0", "end-1c").strip()
             if text and not row["text"].strip():
-                validate_change(dialog.result["segments"],self.index,self.start.get(),self.end.get(),dialog.duration)
-            if row["text"] != text:row.update(text=text,words=[])
-            problem=None
-            try:layout = CaptionLayout(candidate,dialog.width,dialog.height,dialog.duration,dialog.settings)
-            except CaptionProblem as exc:layout=None;problem=exc
-        except (OSError,ValueError) as exc:
-            self.feedback.set(str(exc));return False
-        if candidate != dialog.result:
-            self.history.append((self.index,old));self.history = self.history[-50:]
-        dialog.result = candidate;dialog.layout = layout;dialog.set_caption_problem(problem)
-        self.load(self.index)
-        self.feedback.set(f"字幕 {self.index+1} をプレビューに反映しました。")
+                validate_change(candidate["segments"], self.index, self.start.get(), self.end.get(), dialog.duration)
+            if row["text"] != text:
+                row.update(text=text, words=[], text_manual=True)
+        except (OSError, ValueError) as exc:
+            self.feedback.set(str(exc))
+            return False
+        return self.change(candidate, self.index, f"字幕 {self.index+1} をプレビューに反映しました。")
+
+    def add(self):
+        dialog = self.dialog
+        if dialog.timeline.drag or dialog.frame is None or dialog.busy or dialog.seek_id:
+            return
+        if dialog.panel != "edit":
+            dialog.show_panel("edit")
+        if not self.apply_pending():
+            return
+        try:
+            duration = dialog.timeline.duration
+            start, end = caption_slot(dialog.result, dialog.shown_time, duration)
+            text = simpledialog.askstring("字幕を追加", f"{start:.2f}秒 〜 {end:.2f}秒に表示する文章\n"
+                                          "追加後に時刻や話者も変更できます。", parent=dialog)
+            if text is None:
+                return
+            candidate, index = insert_caption(dialog.result, start, end, text, duration)
+        except ValueError as exc:
+            self.feedback.set(str(exc))
+            return
+        if self.change(candidate, index, "字幕を追加しました。話者や時刻も変更できます。"):
+            if not dialog.want_playing:
+                self.seek_selected()
+            self.edit_text()
+
+    def delete(self, event=None):
+        dialog = self.dialog
+        if self.index is None or dialog.timeline.drag or dialog.media_failed or not self.apply_pending():
+            return "break"
+        candidate = remove_caption(dialog.result, self.index, dialog.duration)
+        note = "字幕を削除しました。「元に戻す」で復元できます。"
+        self.change(candidate, self.index, note)
+        return "break"
+
+    def change(self, candidate, index, note):
+        previous = (self.dialog.result, self.index, None)
+        if not self.display(candidate, index, note):
+            return False
+        if previous[0] != candidate:
+            self.history.append(previous)
+            del self.history[:-50]
+            self.future.clear()
+        self.dialog.timeline.update_actions()
+        return True
+
+    def display(self, result, index, note):
+        dialog = self.dialog
+        problem = None
+        try:
+            layout = CaptionLayout(result, dialog.width, dialog.height, dialog.duration, dialog.settings)
+        except CaptionProblem as exc:
+            layout, problem = None, exc
+        except ValueError as exc:
+            self.feedback.set(str(exc))
+            return False
+        dialog.result = result
+        dialog.layout = layout
+        dialog.set_caption_problem(problem)
+        self.load(index)
+        self.feedback.set(note)
         if dialog.frame is not None and not dialog.busy and dialog.seek_id is None:
             dialog.enable_save(layout)
         dialog.draw()
         return True
 
-    def undo(self):
-        if not self.history:
-            if self.index is not None:self.load(self.index)
-            return
-        index,old = self.history[-1];dialog = self.dialog
-        candidate = deepcopy(dialog.result)
-        candidate["segments"][index] = deepcopy(old[0]);candidate["speakers"] = deepcopy(old[1])
-        if old[2] is None:candidate.pop("speaker_name_edits",None)
-        else:candidate["speaker_name_edits"] = deepcopy(old[2])
-        if old[3] is None:candidate.pop("speaker_memory_links",None)
-        else:candidate["speaker_memory_links"] = deepcopy(old[3])
-        problem=None
-        try:layout = CaptionLayout(candidate,dialog.width,dialog.height,dialog.duration,dialog.settings)
-        except CaptionProblem as exc:layout=None;problem=exc
-        except ValueError as exc:self.feedback.set(str(exc));return
-        self.history.pop();dialog.result = candidate;dialog.layout = layout;dialog.set_caption_problem(problem)
-        self.load(index);self.feedback.set("直前の字幕編集を戻しました。")
-        if dialog.frame is not None and not dialog.busy and dialog.seek_id is None:
-            dialog.enable_save(layout)
-        dialog.draw()
+    def restore(self, redo=False):
+        """Undo a pending form before moving through committed preview changes."""
+        if self.dirty():
+            if not redo:
+                self.future[:] = [(self.dialog.result, self.index, self.form())]
+                self.load(self.index)
+                self.feedback.set("入力中の変更を戻しました。")
+            return False
+        source, target = (self.future, self.history) if redo else (self.history, self.future)
+        if not source:
+            return False
+        result, index, pending = source[-1]
+        if pending is not None:
+            source.pop()
+            self.load(index)
+            start, end, text, name, self.speaker = pending
+            self.start.set(start)
+            self.end.set(end)
+            self.refresh_profiles()
+            self.show_name(name)
+            self.text.delete("1.0", "end")
+            self.text.insert("1.0", text)
+            self.modified()
+            self.feedback.set("入力中の内容を復元しました。")
+            return False
+        previous = (self.dialog.result, self.index, None)
+        if not self.display(result, index, "字幕の編集をやり直しました。" if redo else "字幕の編集を元に戻しました。"):
+            return False
+        source.pop()
+        target.append(previous)
+        self.dialog.timeline.update_actions()
+        return True

@@ -57,12 +57,13 @@ def can_overlap(target, other):
 
 
 def validate_change(segments, index, start, end, duration=None):
+    """An insertion has no existing index and must fit between all visible cues."""
     start, end = checked_interval({"start":start, "end":end})
     if duration is not None and end > math.floor(duration*100+1e-6)/100:
         raise ValueError(f"終了は動画の長さ（{duration:.2f}秒）以内にしてください。")
     for row in timed_segments(segments, duration):
         if row["_caption_index"] == index:continue
-        if can_overlap(segments[index], row):continue
+        if index is not None and can_overlap(segments[index], row):continue
         other_start, other_end = round(row["start"]*100)/100, round(row["end"]*100)/100
         if start < other_end and other_start < end:
             raise ValueError(f"字幕 {row['_caption_index']+1}（{other_start:.2f}〜{other_end:.2f}秒）と重なります。開始・終了を調整してください。")
