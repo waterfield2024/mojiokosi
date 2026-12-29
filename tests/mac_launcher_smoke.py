@@ -1,4 +1,4 @@
-"""Exercise Finder's Launch Services and the real app on an Apple Silicon runner."""
+"""Exercise Launch Services, plus the full app on an Apple Silicon runner."""
 from pathlib import Path
 import os
 import shutil
@@ -8,13 +8,20 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from whisper_local.setup.mac_launcher import NAME, BUNDLE_ID, EXECUTABLE, ensure_launcher
+from whisper_local.setup.mac_launcher import (NAME, BUNDLE_ID, EXECUTABLE, ensure_launcher,
+                                              _build, _metadata, microphone_icns, python_library)
 
 
 def check():
+    host_only = '--host-only' in sys.argv
     bundle = ROOT / (NAME + '.app')
+    if host_only:
+        # Even when no Apple Silicon runner is available, compile and verify
+        # the shipping arm64 image using the macOS SDK on an Intel build host.
+        ensure_launcher(ROOT)
     assert bundle.is_dir(), 'Mac setup did not create the app'
     subprocess.run(['/usr/bin/codesign', '--verify', '--strict', str(bundle)], check=True)
+    subprocess.run(['/usr/bin/lipo', str(bundle / EXECUTABLE), '-verify_arch', 'arm64'], check=True)
     with tempfile.TemporaryDirectory(prefix='whisper-dock-') as temp:
         folder = Path(temp).resolve() / '日本語と 空白'
         (folder / 'resources').mkdir(parents=True)
@@ -42,7 +49,12 @@ except BaseException:
     Path('result.txt').write_text(traceback.format_exc(), 'utf-8')
     raise
 ''', 'utf-8')
-        sample = ensure_launcher(folder)
+        if host_only:
+            icon = microphone_icns((folder / 'resources/whisper.ico').read_bytes())
+            sample = folder / bundle.name
+            _build(sample, _metadata(icon, python_library()), icon, arch='x86_64')
+        else:
+            sample = ensure_launcher(folder)
         moved = folder.with_name('移動先 Whisper')
         folder.rename(moved)
         sample = moved / sample.name
@@ -51,6 +63,8 @@ except BaseException:
         result = (moved / 'result.txt').read_text('utf-8')
         assert result == BUNDLE_ID, result
         print('Launch Services opened the relocated application, virtual environment and microphone icon.')
+        if host_only:
+            return
         env = dict(os.environ, WHISPER_USER_DATA_DIR=str(moved / 'UserData'),
                    WHISPER_LEGACY_DATA_DIR=str(moved / 'legacy'))
         subprocess.run([str(bundle / EXECUTABLE), '--smoke-test'], cwd=moved, env=env, check=True, timeout=90)

@@ -16,8 +16,23 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install requests==2.34.2 numpy==2.5.4 Janome==0.5.1
       - run: python -m unittest discover -s tests -v
+  mac-launcher:
+    # Check the Dock entry even during Apple Silicon runner shortages.
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build arm64 app and exercise Launch Services on the host
+        run: |
+          python3 -m venv .venv-macos
+          grep -E '^pyobjc-(core|framework-Cocoa)==' requirements/requirements-macos.txt > "$RUNNER_TEMP/cocoa.txt"
+          .venv-macos/bin/python -m pip install --only-binary=:all: -r "$RUNNER_TEMP/cocoa.txt"
+          .venv-macos/bin/python tests/mac_launcher_smoke.py --host-only
   macos:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
     env:
       PYTHONUTF8: '1'

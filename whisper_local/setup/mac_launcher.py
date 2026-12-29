@@ -140,13 +140,13 @@ def _current(bundle, metadata, icon):
         return False
 
 
-def _build(bundle, metadata, icon):
+def _build(bundle, metadata, icon, *, arch='arm64'):
     binary = bundle / EXECUTABLE
     binary.parent.mkdir(parents=True)
     (bundle / ICON).parent.mkdir()
     (bundle / ICON).write_bytes(icon)
     (bundle / INFO).write_bytes(plistlib.dumps(metadata))
-    subprocess.run(['/usr/bin/clang', '-x', 'objective-c', '-fobjc-arc', '-arch', 'arm64',
+    subprocess.run(['/usr/bin/clang', '-x', 'objective-c', '-fobjc-arc', '-arch', arch,
                     '-mmacosx-version-min=14.0', '-framework', 'Cocoa', '-o', str(binary), '-'],
                    input=HOST.encode(), check=True, timeout=90)
     # The executable is compiled on this Mac, never shipped in the source update.
