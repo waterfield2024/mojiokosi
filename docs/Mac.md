@@ -7,7 +7,7 @@ Whisper baseから始めてください。turbo・Granite・文脈AIを併用す
 
 1. [Homebrew公式](https://brew.sh/ja/)の手順でHomebrewを導入します。すでに入っていれば不要です。
 2. GitHubからこのフォルダーを取得します。
-3. Terminalで次を実行します。以降は `start.command` をダブルクリックして起動できます。
+3. ターミナルで次を実行します。初回の準備が終わると、アプリが開きます。
 
 ```bash
 git clone -b stable https://github.com/waterfield2024/mojiokosi.git
@@ -16,6 +16,7 @@ bash start.command
 ```
 
 ZIPで取得した場合も、展開先にTerminalで移動して `bash start.command` を実行できます。
+ダブルクリックでVS Codeが開くときは、ターミナルに `bash` と半角スペースを入力し、Finderの `start.command` をそこへドラッグしてReturnを押します。
 Finderで実行権限がないと言われた場合は `chmod +x start.command setup.command` を一度実行してください。
 Rosetta経由では動かさず、Terminalの「Rosettaを使用して開く」はオフにします。
 
@@ -28,6 +29,22 @@ AI校正モデルのダウンロードを省く場合は `bash setup.command --w
 後から追加するときは `bash setup.command`。基本の文章連結はAIなしでも使えます。
 CPUで動かしたい場合は `bash setup.command --device cpu`、自動に戻す場合は `--device auto` を指定します。
 起動後の「処理方式」でも切り替えられます。
+
+## Dockのマイクから起動する
+
+すでに使っているMacでは「更新内容を見る…」または「アプリを更新…」から更新します。
+新規セットアップ時と更新時に、Whisperのフォルダ内に **Whisper文字起こし.app** が作成されます。
+
+1. メイン画面の下にある **「Dockに追加…」** を押し、「OK」を押します。
+2. Finderで選択されたマイクのアイコンを、Dockでアプリが並んでいる場所へドラッグします。
+3. 次回からはDockのマイクをクリックします。起動中に最小化した画面に戻るときも同じアイコンを使えます。
+
+この操作は最初の1回だけです。Dockの他のアイコンの位置は自動で変更しません。
+設定・話者・録音などは元のフォルダを引き続き使います。`.app` だけを別の場所へ移さず、フォルダ内に置いたままにしてください。
+フォルダごと移動した後に起動できない場合は、移動先の `start.command` で起動し、古いアイコンをDockから外して登録し直します。
+
+このマイクのアプリは、セットアップ時にMacの開発用ツールで作ります。作成できない場合でも `bash start.command` から起動できます。
+同名の別のアプリがある場合は上書きしません。初めて録音や画面収録を使うときは、Macから許可の確認が出ることがあります。
 
 ## モデルと処理方式
 

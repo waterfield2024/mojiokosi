@@ -60,6 +60,8 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         self.update_checker = StartupUpdateCheck(self, ROOT)
         root.after(250, self.resume_saved_voice_pools)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        if IS_MAC:
+            root.createcommand('::tk::mac::ReopenApplication', self.reopen_from_dock)
         root.after(120, self.poll)
 
     def build(self):
@@ -278,9 +280,27 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         from whisper_local.ui.update_ui import open_update
         self.update_button = ttk.Button(footer, text="アプリを更新…", command=lambda: open_update(self))
         self.update_button.pack(side="right")
+        if IS_MAC:
+            from whisper_local.ui.mac_dock import show_launcher
+            self.dock_button = ttk.Button(footer, text="Dockに追加…", command=lambda: show_launcher(self))
+            self.dock_button.pack(side="left", padx=6)
         self.update_notice = tk.StringVar()
         ttk.Label(footer, textvariable=self.update_notice, style="App.Sub.TLabel").pack(side="right", padx=(0, 12))
         return footer
+
+    def reopen_from_dock(self):
+        modal = self.root.grab_current()
+        if modal is not None:
+            window = modal.winfo_toplevel()
+            window.deiconify()
+            window.lift()
+            window.focus_force()
+            return
+        if self.history_window and self.history_window.winfo_exists():
+            self.open_main_from_history()
+        else:
+            self.window_settings.show('main', self.root)
+            self.root.focus_force()
 
     def window_settings_error(self, message):
         self.stage = message

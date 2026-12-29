@@ -3,7 +3,7 @@
 YouTube・保存した動画・PCで再生中の音声を、日本語の字幕にするWindows／Apple Silicon Mac向けPythonプログラムです。
 ソースをクローンし、自分のPCのPython環境で起動します。独自の起動用EXEは配布しません。
 
-Windowsは **`start.cmd`**、Macは **`start.command`** で起動します。
+Windowsは **`start.cmd`**、Macの初回は **`start.command`** で起動します。Macはセットアップ後にマイクのアイコンからも起動できます。
 プログラムは [whisper_local/](whisper_local/) 内で機能別に分けています。
 [フォルダーとファイルの一覧](docs/development.md)から、各機能の実装を開けます。
 
@@ -41,6 +41,8 @@ Python本体もこのフォルダー内に準備します。`.python/runtime` �
 ## 最初の1回
 
 **MシリーズのMacBookでは [Macのセットアップと使い方](docs/Mac.md) を参照し、`start.command` を使ってください。**
+セットアップや更新が終わったら、メイン画面下の **「Dockに追加…」** を押します。Finderで選択された **Whisper文字起こし.app** をDockのアプリが並ぶ場所にドラッグしてください。次回からマイクのアイコンをクリックして起動できます。
+
 以下の `start.cmd` の手順はWindows用です。MacはMetal（MPS）を優先し、利用できない処理はCPUへ切り替えます。
 MacでPC全体の音を取り込む場合はBlackHole 2chを使います。Chromeタブの録画には不要です。Nemotronノイズ除去はWindows＋NVIDIA専用です。
 

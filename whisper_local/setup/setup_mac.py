@@ -172,6 +172,9 @@ def main(argv=None):
             temporary = STATE.with_suffix('.tmp')
             temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2), 'utf-8')
             os.replace(temporary, STATE)
+        # An existing installation may be updated without opening start.command.
+        from whisper_local.setup.mac_launcher import install_if_possible
+        install_if_possible(ROOT)
     if args.launch:
         return subprocess.call([str(python), '-X', 'utf8', str(ROOT/'run.py')], cwd=ROOT)
     return 0

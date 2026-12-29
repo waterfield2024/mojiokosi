@@ -35,6 +35,8 @@ backups/
 *.bin
 *.exe
 *.lnk
+/*.app/
+/.whisper-build-*/
 *.dll
 *.pyd
 *_settings.json

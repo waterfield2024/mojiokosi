@@ -28,8 +28,11 @@ jobs:
         run: brew install python@3.12 python-tk@3.12 ffmpeg-full node ollama
       - name: Set up isolated Apple Silicon environment
         run: /opt/homebrew/opt/python@3.12/bin/python3.12 -m whisper_local.setup.setup_mac --model base --device cpu --without-context-ai
+      - name: Open the microphone app with macOS Launch Services
+        run: .venv-macos/bin/python tests/mac_launcher_smoke.py
       - name: Mac adapter and Whisper runtime tests
         run: |
+          .venv-macos/bin/python -m unittest discover -s tests -p test_mac_launcher.py -v
           .venv-macos/bin/python -m unittest discover -s tests -p test_macos.py -v
           .venv-macos/bin/python -m unittest discover -s tests -p test_chrome_tab.py -v
           .venv-macos/bin/python -m unittest discover -s tests -p test_whisper_runtime.py -v

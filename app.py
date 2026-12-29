@@ -25,7 +25,15 @@ if __name__ == '__main__':
             from whisper_local.setup.setup_local import read_state
             if read_state().get('device') == 'cpu':
                 os.environ['CUDA_VISIBLE_DEVICES'] = '-1'
-    except (OSError, ValueError) as exc:
+        elif sys.platform == 'darwin':
+            if '--mac-app' in sys.argv and '--prepared' not in sys.argv:
+                # A click in the Dock starts here, with no setup.command parent.
+                from whisper_local.setup.setup_mac import main as setup_mac
+                setup_mac(['--ensure'])
+            elif '--mac-app' not in sys.argv and '--smoke-test' not in sys.argv:
+                from whisper_local.setup.mac_launcher import enter_bundle
+                enter_bundle(ROOT)
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
         messagebox.showerror('Whisperを起動できません', str(exc))
         raise SystemExit(1)
 
