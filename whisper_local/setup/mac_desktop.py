@@ -23,9 +23,33 @@ def _write_alias(bundle, destination):
         raise OSError(str(error))
 
 
+def _existing_item(desktop):
+    for name in (NAME, NAME + '.app', NAME + '.alias'):
+        path = desktop / name
+        if os.path.lexists(path):
+            return path
+    return None
+
+
+def points_to_launcher(bundle, desktop):
+    """Check an existing Finder alias without opening it or mounting a volume."""
+    from Foundation import NSURL, NSURLBookmarkResolutionWithoutMounting, NSURLBookmarkResolutionWithoutUI
+
+    item = _existing_item(desktop)
+    if item is None:
+        return False
+    url = NSURL.fileURLWithPath_(str(item))
+    target, _ = NSURL.URLByResolvingAliasFileAtURL_options_error_(
+        url, NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting, None)
+    try:
+        return bool(target and target.isFileURL() and Path(target.path()).samefile(bundle))
+    except OSError:
+        return False
+
+
 def create_alias(bundle, desktop):
     """Keep existing aliases, similarly named files and even broken links intact."""
-    if any(os.path.lexists(desktop / name) for name in (NAME, NAME + '.app', NAME + '.alias')):
+    if _existing_item(desktop) is not None:
         return False
     from Foundation import NSFileManager
 

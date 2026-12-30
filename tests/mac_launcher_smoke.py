@@ -6,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from types import SimpleNamespace
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -35,6 +37,7 @@ def check_dock_preferences(bundle):
 
 def check_desktop_alias(bundle, desktop):
     from Foundation import NSURL, NSURLBookmarkResolutionWithoutMounting, NSURLBookmarkResolutionWithoutUI
+    from whisper_local.ui import mac_dock
 
     assert desktop_directory().is_absolute()  # Only query the location. Write to the test folder.
     desktop.mkdir()
@@ -43,6 +46,15 @@ def check_desktop_alias(bundle, desktop):
     before = alias.stat()
     assert not create_alias(bundle, desktop)
     assert alias.stat().st_ino == before.st_ino and list(desktop.iterdir()) == [alias]
+    # Restore the deleted alias via the same command used by the main window.
+    # Launch Services will open the recreated file below, including on Intel.
+    alias.unlink()
+    with patch.object(mac_dock, 'ensure_launcher', return_value=bundle), \
+            patch.object(mac_dock.mac_desktop, 'desktop_directory', return_value=desktop), \
+            patch.object(mac_dock, 'messagebox') as dialog, patch.object(mac_dock, 'ensure_dock') as pin:
+        mac_dock.recreate_desktop_shortcut(SimpleNamespace(root=None))
+        dialog.showinfo.assert_called_once()
+        pin.assert_not_called()
     url = NSURL.fileURLWithPath_isDirectory_(str(alias), False)
     target, error = NSURL.URLByResolvingAliasFileAtURL_options_error_(
         url, NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting, None)

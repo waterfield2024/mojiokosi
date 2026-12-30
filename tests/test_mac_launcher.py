@@ -163,6 +163,40 @@ class MacLauncherTests(unittest.TestCase):
             mac_dock.show_launcher(app)
             command.assert_called_once_with(['/usr/bin/open', '-R', str(self.bundle)], check=True, timeout=15)
 
+    def test_desktop_button_reports_created_present_and_conflict_without_touching_dock(self):
+        app = SimpleNamespace(root=Mock())
+        folder = self.root / 'Desktop'
+        with patch.object(mac_dock, 'ensure_launcher', return_value=self.bundle), \
+                patch.object(desktop, 'desktop_directory', return_value=folder), \
+                patch.object(desktop, 'create_alias', side_effect=[True, False, False]) as create, \
+                patch.object(desktop, 'points_to_launcher', side_effect=[True, False]) as check, \
+                patch.object(mac_dock, 'ensure_dock') as pin, patch.object(mac_dock, 'messagebox') as dialog:
+            mac_dock.recreate_desktop_shortcut(app)
+            create.assert_called_once_with(self.bundle, folder)
+            check.assert_not_called()
+            self.assertIn('作成しました', dialog.showinfo.call_args.args[1])
+            mac_dock.recreate_desktop_shortcut(app)
+            check.assert_called_once_with(self.bundle, folder)
+            self.assertIn('すでにあります', dialog.showinfo.call_args.args[1])
+            mac_dock.recreate_desktop_shortcut(app)
+            self.assertIn('上書きしませんでした', dialog.showwarning.call_args.args[1])
+            self.assertEqual(dialog.showinfo.call_count, 2)
+            dialog.showerror.assert_not_called()
+            pin.assert_not_called()
+
+    def test_desktop_button_explains_unavailable_launcher_and_write_failure(self):
+        app = SimpleNamespace(root=Mock())
+        with patch.object(mac_dock, 'ensure_launcher', side_effect=[OSError('unavailable'), self.bundle]), \
+                patch.object(desktop, 'desktop_directory', return_value=self.root / 'Desktop'), \
+                patch.object(desktop, 'create_alias', side_effect=PermissionError) as create, \
+                patch.object(mac_dock, 'messagebox') as dialog:
+            mac_dock.recreate_desktop_shortcut(app)
+            create.assert_not_called()
+            self.assertIn('start.command', dialog.showerror.call_args.args[1])
+            mac_dock.recreate_desktop_shortcut(app)
+            self.assertIn('アクセスを許可', dialog.showerror.call_args.args[1])
+            dialog.showinfo.assert_not_called()
+
 
 class MacShortcutTests(unittest.TestCase):
     def setUp(self):

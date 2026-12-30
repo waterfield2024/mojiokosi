@@ -42,6 +42,7 @@ Python本体もこのフォルダー内に準備します。`.python/runtime` �
 
 **MシリーズのMacBookでは [Macのセットアップと使い方](docs/Mac.md) を参照し、`start.command` を使ってください。**
 セットアップ完了時とアプリ更新後の初回起動時に、**Whisper文字起こし** のマイクアイコンがデスクトップとDockに自動で追加されます。デスクトップのマイクをダブルクリックするか、Dockのマイクをクリックして起動できます。
+デスクトップのショートカットを削除した場合は、メイン画面下の **「デスクトップに再作成」** で戻せます。
 
 以下の `start.cmd` の手順はWindows用です。MacはMetal（MPS）を優先し、利用できない処理はCPUへ切り替えます。
 MacでPC全体の音を取り込む場合はBlackHole 2chを使います。Chromeタブの録画には不要です。Nemotronノイズ除去はWindows＋NVIDIA専用です。

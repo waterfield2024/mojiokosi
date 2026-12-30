@@ -17,6 +17,9 @@ from app import App
 from whisper_local.live.live_shortcut import LiveShortcut
 from whisper_local.system.platform_support import IS_MAC, tool_path, torch_backends
 from whisper_local.system.mac_native import cocoa_window, monitors, displays
+from whisper_local.setup import mac_desktop
+from whisper_local.setup.mac_launcher import NAME
+from whisper_local.ui import mac_dock
 from whisper_local.subtitles.vertical_subtitles import font_at
 from whisper_local.video.video import caption_font, make_cues, write_ass
 
@@ -36,6 +39,29 @@ with patch.object(App, 'preload_live_models'), patch.object(App, 'schedule_live_
         assert displays() and monitors()
         root.update()
         assert app.dock_button.winfo_ismapped()
+        assert app.desktop_button.winfo_ismapped()
+        assert app.desktop_button.winfo_width() >= app.desktop_button.winfo_reqwidth()
+        desktop = Path(data.name) / 'Desktop'
+        desktop.mkdir()
+        alias = desktop / NAME
+        bundle = ROOT / (NAME + '.app')
+        with patch.object(mac_desktop, 'desktop_directory', return_value=desktop), \
+                patch.object(mac_dock, 'messagebox') as dialog, patch.object(mac_dock, 'ensure_dock') as pin:
+            assert mac_desktop.create_alias(bundle, desktop)
+            alias.unlink()
+            app.desktop_button.invoke()
+            assert mac_desktop.points_to_launcher(bundle, desktop)
+            before = alias.stat()
+            app.desktop_button.invoke()
+            assert alias.stat().st_ino == before.st_ino and list(desktop.iterdir()) == [alias]
+            assert 'すでにあります' in dialog.showinfo.call_args.args[1]
+            alias.unlink()
+            alias.write_bytes(b'keep me')
+            app.desktop_button.invoke()
+            assert alias.read_bytes() == b'keep me'
+            dialog.showwarning.assert_called_once()
+            dialog.showerror.assert_not_called()
+            pin.assert_not_called()
         root.iconify()
         root.update()
         root.tk.call('::tk::mac::ReopenApplication')

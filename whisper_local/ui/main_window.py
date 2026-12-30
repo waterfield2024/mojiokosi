@@ -281,9 +281,12 @@ class App(JobControls, VideoControls, SpeakerMemoryControls, SpeakerControls, Co
         self.update_button = ttk.Button(footer, text="アプリを更新…", command=lambda: open_update(self))
         self.update_button.pack(side="right")
         if IS_MAC:
-            from whisper_local.ui.mac_dock import show_launcher
+            from whisper_local.ui.mac_dock import recreate_desktop_shortcut, show_launcher
             self.dock_button = ttk.Button(footer, text="Dockに追加…", command=lambda: show_launcher(self))
             self.dock_button.pack(side="left", padx=6)
+            self.desktop_button = ttk.Button(footer, text="デスクトップに再作成",
+                                             command=lambda: recreate_desktop_shortcut(self))
+            self.desktop_button.pack(side="left")
         self.update_notice = tk.StringVar()
         ttk.Label(footer, textvariable=self.update_notice, style="App.Sub.TLabel").pack(side="right", padx=(0, 12))
         return footer
