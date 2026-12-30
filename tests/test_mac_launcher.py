@@ -15,6 +15,7 @@ import unicodedata
 
 from app_update import atomic_json, updates_dir
 from whisper_local.paths import ROOT
+from whisper_local.setup import mac_desktop as desktop
 from whisper_local.setup import mac_dock as dock
 from whisper_local.setup import mac_launcher as launcher
 from whisper_local.setup import setup_local, setup_mac
@@ -123,6 +124,7 @@ class MacLauncherTests(unittest.TestCase):
         python.parent.mkdir(parents=True)
         python.touch()
         system = SimpleNamespace(platform='darwin', version_info=(3, 12), prefix=python.parent.parent)
+        shortcut = self.enterContext(patch.object(desktop, 'ensure_desktop'))
         with patch.object(setup_mac, 'sys', system), \
                 patch.object(setup_mac.platform, 'machine', return_value='arm64'), \
                 patch.object(setup_mac.platform, 'mac_ver', return_value=('14.0',)), \
@@ -137,12 +139,16 @@ class MacLauncherTests(unittest.TestCase):
             self.assertEqual(setup_mac.main(['--ensure']), 0)
             install.assert_called_once_with(self.root)
             pin.assert_called_once_with(self.root, force=False)
+            shortcut.assert_called_once_with(self.root, force=False)
             self.assertEqual(setup_mac.main(['--without-context-ai', '--model', 'none']), 0)
             pin.assert_called_with(self.root, force=True)
+            shortcut.assert_called_with(self.root, force=True)
             pin.reset_mock()
+            shortcut.reset_mock()
             install.return_value = None
             self.assertEqual(setup_mac.main(['--ensure']), 0)
             pin.assert_not_called()
+            shortcut.assert_not_called()
 
     def test_dock_button_retries_before_offering_finder(self):
         app = SimpleNamespace(root=Mock())
@@ -158,7 +164,7 @@ class MacLauncherTests(unittest.TestCase):
             command.assert_called_once_with(['/usr/bin/open', '-R', str(self.bundle)], check=True, timeout=15)
 
 
-class MacDockTests(unittest.TestCase):
+class MacShortcutTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -169,10 +175,69 @@ class MacDockTests(unittest.TestCase):
         info.write_bytes(plistlib.dumps(dict(CFBundleIdentifier=launcher.BUNDLE_ID, WhisperLauncherVersion='1')))
         self.system = SimpleNamespace(platform='darwin', argv=['app.py'], stderr=StringIO())
         self.enterContext(patch.object(dock, 'sys', self.system))
-        self.enterContext(patch.dict(os.environ, WHISPER_SKIP_DOCK='0'))
+        self.enterContext(patch.object(launcher, 'sys', self.system))
+        self.enterContext(patch.object(desktop, 'sys', self.system))
+        self.enterContext(patch.dict(os.environ, WHISPER_SKIP_DOCK='0', WHISPER_SKIP_DESKTOP='0'))
         self.enterContext(patch.object(os, 'getuid', return_value=501, create=True))
         self.command = self.enterContext(patch.object(dock.subprocess, 'run'))
         self.refresh = self.enterContext(patch.object(dock, '_refresh_dock'))
+
+    def test_desktop_is_independent_of_dock_and_runs_once_per_successful_update(self):
+        folder = updates_dir(self.root)
+        with patch.object(dock, '_append_if_missing', return_value=False) as pin, \
+                patch.object(desktop, '_install') as create:
+            # A previous release already pinned the Dock, but has no Desktop receipt.
+            self.assertTrue(dock.ensure_dock(self.root))
+            create.assert_not_called()
+            launcher.ensure_shortcuts(self.root)
+            launcher.ensure_shortcuts(self.root)
+            pin.assert_called_once_with(self.bundle)
+            create.assert_called_once_with(self.bundle)
+            atomic_json(folder / 'pending.json', {'id': 'test'})
+            launcher.ensure_shortcuts(self.root, force=True)
+            create.assert_called_once()
+            (folder / 'pending.json').unlink()
+            launcher.ensure_shortcuts(self.root)
+            create.assert_called_once()
+            atomic_json(folder / 'installed.json', {'sha': 'a' * 40, 'files': {}})
+            launcher.ensure_shortcuts(self.root)
+            launcher.ensure_shortcuts(self.root)
+            self.assertEqual(create.call_count, 2)
+            self.assertEqual(pin.call_count, 2)
+            self.assertTrue(desktop.ensure_desktop(self.root, force=True))
+            self.assertEqual(create.call_count, 3)
+            self.assertEqual(pin.call_count, 2)
+
+    def test_desktop_failure_does_not_block_startup_or_consume_receipt(self):
+        self.command.side_effect = subprocess.CalledProcessError(1, 'python')
+        self.assertFalse(desktop.ensure_desktop(self.root))
+        self.command.side_effect = None
+        self.assertTrue(desktop.ensure_desktop(self.root))
+        self.assertEqual(self.command.call_count, 2)
+        self.assertEqual(self.command.call_args.args[0],
+                         [str(self.root / '.venv-macos/bin/python'), '-X', 'utf8', '-m',
+                          'whisper_local.setup.mac_desktop'])
+        self.assertEqual(self.command.call_args.kwargs['cwd'], self.root)
+
+    def test_desktop_retains_existing_files_and_apps(self):
+        for suffix in ('', '.app', '.alias'):
+            folder = self.root / ('Desktop' + suffix)
+            folder.mkdir()
+            existing = folder / (launcher.NAME + suffix)
+            existing.write_bytes(b'keep me')
+            self.assertFalse(desktop.create_alias(self.bundle, folder))
+            self.assertEqual(existing.read_bytes(), b'keep me')
+            self.assertEqual(list(folder.iterdir()), [existing])
+
+    def test_desktop_access_is_skipped_during_testing_and_for_non_mac_or_root(self):
+        with patch.dict(os.environ, WHISPER_SKIP_DESKTOP='1'):
+            self.assertFalse(desktop.ensure_desktop(self.root, force=True))
+        self.system.platform = 'win32'
+        self.assertFalse(desktop.ensure_desktop(self.root))
+        self.system.platform = 'darwin'
+        with patch.object(os, 'getuid', return_value=0):
+            self.assertFalse(desktop.ensure_desktop(self.root))
+        self.command.assert_not_called()
 
     def test_append_one_tile_then_verify_and_refresh_only_once(self):
         tiles = [{'tile-type': 'spacer-tile'}]
@@ -223,12 +288,14 @@ class MacDockTests(unittest.TestCase):
             self.assertEqual(append.call_count, 2)
             self.refresh.assert_not_called()
 
-    def test_smoke_tests_and_foreign_apps_do_not_access_dock(self):
+    def test_smoke_tests_and_foreign_apps_do_not_access_dock_or_desktop(self):
         self.system.argv.append('--smoke-test')
         self.assertFalse(dock.ensure_dock(self.root))
+        self.assertFalse(desktop.ensure_desktop(self.root))
         self.system.argv.pop()
         (self.bundle / launcher.INFO).unlink()
         self.assertFalse(dock.ensure_dock(self.root))
+        self.assertFalse(desktop.ensure_desktop(self.root))
         self.command.assert_not_called()
 
     def test_unreadable_or_managed_dock_is_not_overwritten(self):

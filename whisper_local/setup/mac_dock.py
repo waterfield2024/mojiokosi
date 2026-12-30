@@ -1,7 +1,5 @@
 """Pin the verified Mac launcher once per setup or successful in-app update."""
-import json
 import os
-from pathlib import Path
 import plistlib
 import subprocess
 import sys
@@ -9,8 +7,7 @@ import unicodedata
 from urllib.parse import unquote, urlsplit
 from xml.parsers.expat import ExpatError
 
-from app_update import atomic_json, inside, installed_sha, updates_dir
-from whisper_local.setup.mac_launcher import BUNDLE_ID, NAME, _owned_info
+from whisper_local.setup.mac_launcher import BUNDLE_ID, NAME, register_shortcut
 
 DOMAIN = 'com.apple.dock'
 DEFAULTS = '/usr/bin/defaults'
@@ -75,34 +72,17 @@ def _refresh_dock():
                    check=True, timeout=5)
 
 
+def _pin(bundle):
+    if _append_if_missing(bundle):
+        try:
+            _refresh_dock()
+        except (OSError, KeyError, subprocess.SubprocessError):
+            print('Dockに追加しました。表示されない場合はMacにログインし直してください。', file=sys.stderr)
+
+
 def ensure_dock(root, *, force=False):
-    """Normal launches respect removal. Older update helpers restart app.py directly."""
-    if (sys.platform != 'darwin' or '--smoke-test' in sys.argv
-            or os.environ.get('WHISPER_SKIP_DOCK') == '1' or os.getuid() == 0):
-        return False
     try:
-        root = Path(root).resolve()
-        if (updates_dir(root) / 'pending.json').exists():
-            return False
-        marker = inside(root, f'.cache/mac-dock-{os.getuid()}.json')
-        bundle = root / (NAME + '.app')
-        key = {'bundle': str(bundle), 'revision': installed_sha(root)}
-        if not force and marker.is_file():
-            try:
-                if json.loads(marker.read_text('utf-8')) == key:
-                    return True
-            except ValueError:
-                pass
-        if not _owned_info(bundle):
-            return False
-        added = _append_if_missing(bundle)
-        if added:
-            try:
-                _refresh_dock()
-            except (OSError, KeyError, subprocess.SubprocessError):
-                print('Dockに追加しました。表示されない場合はMacにログインし直してください。', file=sys.stderr)
-        atomic_json(marker, key)
-        return True
+        return register_shortcut(root, 'dock', _pin, force=force)
     except (OSError, ValueError, plistlib.InvalidFileException, ExpatError, subprocess.SubprocessError) as exc:
         print(f'マイクの自動追加ができませんでした。画面下の「Dockに追加…」から再試行できます。\n{exc}',
               file=sys.stderr)

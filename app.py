@@ -64,8 +64,8 @@ def main():
             elif sys.platform == 'darwin' and '--prepared' in sys.argv and '--smoke-test' not in sys.argv:
                 # The updater has now committed installed.json. Its earlier
                 # setup --ensure ran while the update could still be rolled back.
-                from whisper_local.setup.mac_dock import ensure_dock
-                ensure_dock(ROOT)
+                from whisper_local.setup.mac_launcher import ensure_shortcuts
+                ensure_shortcuts(ROOT)
             from whisper_local.live.live_shortcut import LiveShortcut
             app.live_shortcut = LiveShortcut(app)
             if "--smoke-test" in sys.argv:

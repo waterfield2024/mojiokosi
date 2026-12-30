@@ -1,5 +1,6 @@
 """Build a local, movable macOS application beside the installed Whisper sources."""
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import plistlib
@@ -110,6 +111,7 @@ def _metadata(icon, library):
                 CFBundlePackageType='APPL', CFBundleInfoDictionaryVersion='6.0',
                 CFBundleShortVersionString='1.0', CFBundleVersion='1',
                 NSHighResolutionCapable=True, LSMinimumSystemVersion='14.0',
+                NSDesktopFolderUsageDescription='デスクトップに「Whisper文字起こし」のショートカットを作成します。',
                 NSMicrophoneUsageDescription='選択した音声入力をリアルタイム文字起こしに使用します。',
                 WhisperLauncherVersion=version, WhisperPythonLibrary=str(library))
 
@@ -191,6 +193,38 @@ def install_if_possible(root=ROOT):
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         print(f'Dock用アプリを準備できませんでした。start.command で起動できます。\n{exc}', file=sys.stderr)
         return None
+
+
+def register_shortcut(root, kind, install, *, force=False):
+    """Track Dock and Desktop separately, including upgrades from Dock-only builds."""
+    from app_update import atomic_json, inside, installed_sha, updates_dir
+    if (sys.platform != 'darwin' or '--smoke-test' in sys.argv
+            or os.environ.get('WHISPER_SKIP_' + kind.upper()) == '1' or os.getuid() == 0):
+        return False
+    root = Path(root).resolve()
+    if (updates_dir(root) / 'pending.json').exists():
+        return False
+    marker = inside(root, f'.cache/mac-{kind}-{os.getuid()}.json')
+    bundle = root / (NAME + '.app')
+    key = {'bundle': str(bundle), 'revision': installed_sha(root)}
+    if not force and marker.is_file():
+        try:
+            if json.loads(marker.read_text('utf-8')) == key:
+                return True
+        except ValueError:
+            pass
+    if not _owned_info(bundle):
+        return False
+    install(bundle)
+    atomic_json(marker, key)
+    return True
+
+
+def ensure_shortcuts(root, *, force=False):
+    from whisper_local.setup.mac_dock import ensure_dock
+    from whisper_local.setup.mac_desktop import ensure_desktop
+    ensure_dock(root, force=force)
+    ensure_desktop(root, force=force)
 
 
 def enter_bundle(root=ROOT):

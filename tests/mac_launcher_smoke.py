@@ -9,6 +9,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from whisper_local.setup.mac_desktop import create_alias, desktop_directory
 from whisper_local.setup.mac_dock import DEFAULTS, _append_if_missing, _read_dock
 from whisper_local.setup.mac_launcher import (NAME, BUNDLE_ID, EXECUTABLE, ensure_launcher,
                                               _build, _metadata, microphone_icns, python_library)
@@ -30,6 +31,24 @@ def check_dock_preferences(bundle):
         print('Verified the Dock entry and repeat registration in isolated macOS preferences.')
     finally:
         subprocess.run([DEFAULTS, 'delete', domain], check=False)
+
+
+def check_desktop_alias(bundle, desktop):
+    from Foundation import NSURL, NSURLBookmarkResolutionWithoutMounting, NSURLBookmarkResolutionWithoutUI
+
+    assert desktop_directory().is_absolute()  # Only query the location. Write to the test folder.
+    desktop.mkdir()
+    assert create_alias(bundle, desktop), 'No desktop alias created'
+    alias = desktop / NAME
+    before = alias.stat()
+    assert not create_alias(bundle, desktop)
+    assert alias.stat().st_ino == before.st_ino and list(desktop.iterdir()) == [alias]
+    url = NSURL.fileURLWithPath_isDirectory_(str(alias), False)
+    target, error = NSURL.URLByResolvingAliasFileAtURL_options_error_(
+        url, NSURLBookmarkResolutionWithoutUI | NSURLBookmarkResolutionWithoutMounting, None)
+    assert target and Path(target.path()).samefile(bundle), error
+    print('Verified a single Finder alias pointing to the microphone app.')
+    return alias
 
 
 def check():
@@ -79,11 +98,15 @@ except BaseException:
         folder.rename(moved)
         sample = moved / sample.name
         check_dock_preferences(sample)
-        subprocess.run(['/usr/bin/open', '-n', '-W', str(sample), '--args', '--smoke-test'],
-                       check=True, timeout=60)
-        result = (moved / 'result.txt').read_text('utf-8')
-        assert result == BUNDLE_ID, result
-        print('Launch Services opened the relocated application, virtual environment and microphone icon.')
+        alias = check_desktop_alias(sample, moved.parent / 'Desktop')
+        for entry in (sample, alias):
+            result_path = moved / 'result.txt'
+            result_path.unlink(missing_ok=True)
+            subprocess.run(['/usr/bin/open', '-n', '-W', str(entry), '--args', '--smoke-test'],
+                           check=True, timeout=60)
+            result = result_path.read_text('utf-8')
+            assert result == BUNDLE_ID, result
+        print('Launch Services opened the app and desktop alias with the same environment and microphone icon.')
         if host_only:
             return
         env = dict(os.environ, WHISPER_USER_DATA_DIR=str(moved / 'UserData'),
