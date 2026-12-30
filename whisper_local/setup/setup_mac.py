@@ -145,7 +145,8 @@ def main(argv=None):
     with setup_lock(ROOT):
         ensure_media_tools()
         check = subprocess.run([str(python), '-X', 'utf8', '-m', 'whisper_local.setup.setup_mac', '--check-ready'], cwd=ROOT, capture_output=True) if python.is_file() else None
-        if not (args.ensure and not args.model and not args.device and check and check.returncode == 0):
+        already_ready = args.ensure and not args.model and not args.device and check and check.returncode == 0
+        if not already_ready:
             saved = state()
             model = args.model or saved.get('model', 'base')
             device = args.device or saved.get('device', 'auto')
@@ -174,7 +175,9 @@ def main(argv=None):
             os.replace(temporary, STATE)
         # An existing installation may be updated without opening start.command.
         from whisper_local.setup.mac_launcher import install_if_possible
-        install_if_possible(ROOT)
+        if install_if_possible(ROOT):
+            from whisper_local.setup.mac_dock import ensure_dock
+            ensure_dock(ROOT, force=not already_ready)
     if args.launch:
         return subprocess.call([str(python), '-X', 'utf8', str(ROOT/'run.py')], cwd=ROOT)
     return 0

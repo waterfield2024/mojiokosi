@@ -35,6 +35,8 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 30
     env:
+      # The integration test uses an isolated defaults domain instead of the runner's Dock.
+      WHISPER_SKIP_DOCK: '1'
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:

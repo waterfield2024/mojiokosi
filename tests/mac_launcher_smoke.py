@@ -5,11 +5,31 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import uuid
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from whisper_local.setup.mac_dock import DEFAULTS, _append_if_missing, _read_dock
 from whisper_local.setup.mac_launcher import (NAME, BUNDLE_ID, EXECUTABLE, ensure_launcher,
                                               _build, _metadata, microphone_icns, python_library)
+
+
+def check_dock_preferences(bundle):
+    # Use the OS parser and preference store, without changing the actual Dock.
+    domain = BUNDLE_ID + '.test-' + uuid.uuid4().hex
+    try:
+        spacer = '<dict><key>tile-type</key><string>spacer-tile</string></dict>'
+        subprocess.run([DEFAULTS, 'write', domain, 'persistent-apps', '-array', spacer], check=True)
+        assert _append_if_missing(bundle, domain)
+        assert not _append_if_missing(bundle, domain)
+        tiles = _read_dock(domain)['persistent-apps']
+        assert len(tiles) == 2 and tiles[0] == {'tile-type': 'spacer-tile'}, tiles
+        data = tiles[1]['tile-data']
+        assert data['bundle-identifier'] == BUNDLE_ID and data['file-label'] == NAME, data
+        assert Path(data['file-data']['_CFURLString']).samefile(bundle), data
+        print('Verified the Dock entry and repeat registration in isolated macOS preferences.')
+    finally:
+        subprocess.run([DEFAULTS, 'delete', domain], check=False)
 
 
 def check():
@@ -55,9 +75,10 @@ except BaseException:
             _build(sample, _metadata(icon, python_library()), icon, arch='x86_64')
         else:
             sample = ensure_launcher(folder)
-        moved = folder.with_name('移動先 Whisper')
+        moved = folder.with_name('移動先 & Whisper #1')
         folder.rename(moved)
         sample = moved / sample.name
+        check_dock_preferences(sample)
         subprocess.run(['/usr/bin/open', '-n', '-W', str(sample), '--args', '--smoke-test'],
                        check=True, timeout=60)
         result = (moved / 'result.txt').read_text('utf-8')
